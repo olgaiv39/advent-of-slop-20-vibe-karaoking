@@ -88,7 +88,8 @@ root.innerHTML = `
         <figure id="take-timeline" hidden>
           <figcaption id="take-legend"></figcaption>
           <svg viewBox="0 0 360 96" role="img" aria-label="Pitch over time in the recorded take">
-            <path class="grid" d="M2 12H358M2 44H358M2 76H358"/>
+            <path class="grid" d="M28 12H358M28 44H358M28 76H358"/>
+            <text id="pitch-axis-high" x="0" y="15"></text><text id="pitch-axis-low" x="0" y="80"></text>
             <path id="reference-path"/><path id="detected-path"/>
           </svg>
           <span id="timeline-end"></span>
@@ -190,12 +191,14 @@ function showReview(frames: PitchFrame[], hasReference: boolean, duration: numbe
   if (!Number.isFinite(low)) return;
   const span = Math.max(4, high - low + 2), bottom = (high + low - span) / 2;
   const end = Math.max(.1, duration, result.timeline.at(-1)?.time ?? 0);
+  document.getElementById('pitch-axis-high')!.textContent = noteName(bottom + span);
+  document.getElementById('pitch-axis-low')!.textContent = noteName(bottom);
   for (const type of ['detected', 'reference'] as const) {
     let path = '', lastTime = -1, segment = -1, previousNote: number | undefined;
     for (const point of result.timeline) {
       const value = type === 'reference' ? point.reference?.midi : point.detected;
       if (value === undefined) { lastTime = -1; continue; }
-      const x = 2 + point.time / end * 354, y = 76 - (value - bottom) / span * 64;
+      const x = 28 + point.time / end * 330, y = 76 - (value - bottom) / span * 64;
       const connected = lastTime >= 0 && point.time - lastTime <= .24 && point.segment === segment
         && (type !== 'reference' || point.reference?.start === previousNote);
       path += `${connected ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`;
@@ -396,6 +399,7 @@ button('bring-track').addEventListener('click', () => {
 for (const choice of songChoices) {
   choice.addEventListener('click', () => {
     setlist.close();
+    element<HTMLDetailsElement>('files').open = false;
     enterPerformance();
     void loadSong(Number(choice.dataset.song)).catch(() => message('The song could not start.'));
   });

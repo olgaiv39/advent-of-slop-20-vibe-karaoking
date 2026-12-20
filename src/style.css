@@ -20,7 +20,7 @@
 *, *::before, *::after { box-sizing: border-box; }
 body, h1, h2, p, figure { margin: 0; }
 button, input, summary { font: inherit; }
-button, summary, .file { cursor: pointer; }
+button, summary, .file { cursor: pointer; -webkit-tap-highlight-color: #e6b78144; }
 button:disabled, .switch:has(input:disabled) { opacity: .48; cursor: default; }
 :focus-visible, .file:focus-within { outline: 2px solid #ffdb9d; outline-offset: 3px; }
 [hidden], dialog:not([open]) { display: none !important; }
@@ -394,6 +394,7 @@ dialog::backdrop { background: #100a07b3; }
 .review dd { margin: 0; color: #ffcf95; overflow-wrap: anywhere; }
 .review figure { margin: 8px 0; }
 .review svg { display: block; width: 100%; }
+.review svg text { fill: #dfc3ab; font: 10px var(--mono); }
 .review figcaption, .review figure span, .review small { color: #dfc3ab; font-size: .72rem; }
 .review audio { width: 100%; height: 38px; display: block; margin-top: 13px; }
 .review-actions { margin-top: 10px; }
@@ -410,21 +411,25 @@ dialog::backdrop { background: #100a07b3; }
 }
 
 @media (orientation: portrait) and (max-width: 740px) {
-  .stage-frame { width: max(100%, 430px); top: 51%; }
+  .stage-frame {
+    width: max(113%, 69svh);
+    top: 52%;
+    mask-image: linear-gradient(0deg, transparent, #000 14%, #000 85%, transparent);
+  }
   .stage-backdrop::after {
-    background: linear-gradient(0deg, #110d0b 12%, transparent 39%, transparent 66%, #110d0b 86%);
+    background: linear-gradient(0deg, #110d0b 9%, transparent 32%, transparent 71%, #110d0b 88%);
   }
   .opening {
     align-items: center;
     justify-content: flex-start;
     text-align: center;
-    padding: max(75px, 11svh) 11px max(24px, env(safe-area-inset-bottom));
+    padding: max(72px, 10svh) 11px max(44px, 7svh, env(safe-area-inset-bottom));
   }
   .opening h1 { font-size: clamp(2.58rem, 11vw, 5rem); }
   .opening p { margin-top: 14px; }
   .opening-actions { justify-content: center; margin-top: auto; padding-top: 14px; }
   .opening-actions button { padding-inline: 12px; }
-  body[data-scene="performance"] .stage-frame { width: max(114%, 470px); top: 43%; }
+  body[data-scene="performance"] .stage-frame { width: max(116%, 71svh); top: 43%; }
   body[data-scene="performance"] .stage-backdrop::after {
     background: linear-gradient(0deg, #100c0c 13%, #100b0b33 56%, #100b0bb5 79%, #100c0a);
   }
