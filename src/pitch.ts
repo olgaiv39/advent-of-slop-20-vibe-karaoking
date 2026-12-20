@@ -7,6 +7,11 @@ export interface Pitch {
 
 const notes = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
 
+export function noteName(midi: number) {
+  const note = Math.round(midi);
+  return `${notes[note % 12]}${Math.floor(note / 12) - 1}`;
+}
+
 export class PitchReader {
   private readonly time = new Float32Array(4096);
   private readonly wave = new Float32Array(4096);
@@ -59,7 +64,6 @@ export class PitchReader {
     const hz = rate / refined;
     if (hz < 64 || hz > 1050) return null;
     const midi = 69 + 12 * Math.log2(hz / 440);
-    const note = Math.round(midi);
-    return { hz, confidence: 1 - center, midi, name: `${notes[note % 12]}${Math.floor(note / 12) - 1}` };
+    return { hz, confidence: 1 - center, midi, name: noteName(midi) };
   }
 }

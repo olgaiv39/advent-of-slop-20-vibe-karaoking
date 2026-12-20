@@ -85,11 +85,26 @@ function tone(hz, seconds) {
       assert.deepEqual(await page.evaluate(()=>window.gains.slice(-2)),[.54,0]);
       await play.click();
       await expectText('#play','Play');
-      if(!live&&i===0)await page.screenshot({path:'public/preview.png'});
       await page.locator('#restart').click();
       await expectText('#elapsed','0:00');
       console.log('Verified',songs[i][0],duration.toFixed(1)+'s');
     }
+    await page.locator('#song').selectOption('0');
+    await seek(9.55);
+    await page.locator('#mic').click();
+    await expectText('#mic-state','Mic active');
+    await page.locator('#record').click();
+    await expectText('#record-label','End take');
+    await page.waitForTimeout(1450);
+    await page.locator('#record').click();
+    await page.locator('#review').waitFor();
+    assert.match(await page.locator('#vocal-stats').textContent(),/E3 – E3.*Pitch accuracy.*% within 50 cents/);
+    const ref=await page.locator('#reference-path').getAttribute('d');
+    assert.ok(ref.includes('L'));
+    await page.locator('#play').click();
+    if(!live){await page.evaluate(()=>scrollTo(0,98));await page.screenshot({path:'public/preview.png'});}
+    await page.locator('#mic').click();
+    await expectText('#mic-state','Mic off');
     await page.locator('#audio-file').setInputFiles(tmp+'/backing.mp3');
     await expectText('#track-title','backing');
     await expectText('#status','Backing track ready.');
@@ -113,6 +128,12 @@ function tone(hz, seconds) {
     await page.waitForTimeout(1700);
     await page.locator('#record').click();
     const link=page.getByRole('link',{name:'Download last take'});
+    await expectText('#status','Take ready to review or download.');
+    await page.waitForFunction(()=>!document.querySelector('#vocal-stats').textContent.includes('Pitch accuracy'));
+    assert.match(await page.locator('#vocal-stats').textContent(),/E3 – E3.*cents variation/);
+    await page.locator('#take-player').evaluate(audio=>audio.play());
+    await page.waitForFunction(()=>document.querySelector('#take-player').currentTime>.1);
+    await page.locator('#take-player').evaluate(audio=>audio.pause());
     await link.waitFor();
     const pending=page.waitForEvent('download');
     await link.click();
