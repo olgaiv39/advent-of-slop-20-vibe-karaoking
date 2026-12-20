@@ -69,3 +69,12 @@ button:focus-visible,input:focus-visible,a:focus-visible,.file:focus-within { ou
   .track-header,.voice-header,.lyrics,.transport,.files { padding-inline: 12px; }
   .voice .buttons,.tip,.download { margin-inline: 12px; }
 }
+.song-controls { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; min-width: 0; }
+.song-controls select { max-width: 100%; min-width: 0; min-height: 40px; padding: 5px 7px; color: inherit; background: #312a23; border: 1px solid #665b4c; font: .82rem system-ui; }
+.guide { display: flex; gap: 5px; align-items: center; color: var(--muted); font-size: .83rem; }
+.guide input { accent-color: var(--accent); }
+.guide:has(input:disabled) { opacity: .58; }
+@media (max-width: 450px) {
+  .track-header { flex-wrap: wrap; }
+  .song-controls { justify-content: flex-start; }
+}

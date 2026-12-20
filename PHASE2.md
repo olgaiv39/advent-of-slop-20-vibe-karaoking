@@ -3,12 +3,12 @@
 ## Implemented
 
 - Local MP3/WAV playback with pause, restart, seeking, and monitor volume.
-- LRC import with offset and repeated timestamps, current and upcoming lines, and one original generated guitar demo.
+- LRC import with offset and repeated timestamps, current and upcoming lines, and three original arrangements with timed English lyrics, four-beat count-ins, and a switchable vocal guide.
 - Opt-in microphone with YIN pitch, note names and confidence, plus downloadable mixed takes.
 
 ## Audio architecture
 
-`src/audio.ts` owns the Web Audio clock and the one-shot backing source. Backing audio goes to the speakers and a separate recording mix. The microphone goes only to the pitch analyser and recording mix. A soft limiter feeds a temporary MediaRecorder destination per take. The recorder chooses a format supported by the browser. `pitch.ts`, `lyrics.ts`, and `demo.ts` can work independently of the interface in `main.ts`.
+`src/audio.ts` owns the Web Audio clock and the one-shot backing source. Backing audio goes to the speakers and a separate recording mix. A synchronized guide stem goes only to the speakers. The microphone goes only to the pitch analyser and recording mix. A soft limiter feeds a temporary MediaRecorder destination per take. The recorder chooses a format supported by the browser. `pitch.ts`, `lyrics.ts`, and `demo.ts` can work independently of the interface in `main.ts`.
 
 ## Limitations
 
@@ -18,6 +18,6 @@
 
 ## Continue in Phase 2
 
-1. Run `pnpm install --frozen-lockfile` and `pnpm dev`. Use the demo, then test a local MP3, LRC, mic input and a saved take.
+1. Run `pnpm install --frozen-lockfile` and `pnpm dev`. Try the three built-in songs, then test a local MP3, LRC, mic input and a saved take.
 2. Build the visual environment around the existing transport and analysis APIs. Keep microphone audio off the speaker path.
-3. Add original arrangements with timed LRC, test on mobile and across recording formats, then run `pnpm build` and update the preview.
+3. Refine the song and lyric presentation, test on mobile and across recording formats, then run `pnpm build` and update the preview.

@@ -1,6 +1,6 @@
 import './style.css';
 import { KaraokeAudio } from './audio';
-import { demoLyrics, demoName, makeDemo } from './demo';
+import { renderSong, songLyrics, songs } from './demo';
 import { lyricAt, parseLrc } from './lyrics';
 import type { Lyric } from './lyrics';
 import { PitchReader } from './pitch';
@@ -16,7 +16,11 @@ root.innerHTML = `
     <section class="deck" aria-labelledby="track-title">
       <div class="track-header">
         <div><p class="eyebrow">Backing track</p><h2 id="track-title">No track loaded</h2></div>
-        <button id="demo" class="primary">Play demo</button>
+        <div class="song-controls">
+          <label class="sr-only" for="song">Original song</label>
+          <select id="song">${songs.map((song,i) => `<option value="${i}">${song.title}</option>`).join('')}</select>
+          <button id="demo" class="primary">Play song</button>
+        </div>
       </div>
       <div class="lyrics">
         <p id="previous" class="previous"></p>
@@ -30,6 +34,7 @@ root.innerHTML = `
         <div class="buttons">
           <button id="play" disabled>Play</button>
           <button id="restart" disabled>Restart</button>
+          <label class="guide"><input id="guide" type="checkbox" disabled> Vocal guide</label>
           <label class="volume" for="volume">Volume <input id="volume" type="range" min="0" max="1" value=".7" step=".01"></label>
         </div>
       </div>
@@ -67,13 +72,14 @@ const input = (id: string) => element<HTMLInputElement>(id);
 const status = element('status');
 const download = element<HTMLAnchorElement>('download');
 const seek = input('seek');
+const selector = element<HTMLSelectElement>('song');
 const trace = document.getElementById('trace')!;
 const pitch = new PitchReader();
 const history: { time: number; midi?: number }[] = [];
 let lastPitch = 0;
 let lyrics: Lyric[] = [];
-let lyricSource = '';
-let trackTitle = '';
+let builtIn: number | null = null;
+let stockLyrics = false;
 let lastLyric = -2;
 let micPending = false;
 let loading = false;
@@ -111,7 +117,6 @@ function showLyrics(time: number) {
 
 function setLyrics(lines: Lyric[], label: string) {
   lyrics = lines;
-  lyricSource = label;
   element('lyrics-label').textContent = label || 'No lyric file loaded';
   lastLyric = -2;
   showLyrics(engine.position);
@@ -131,6 +136,8 @@ function refresh() {
   seek.max = String(engine.duration);
   element('duration').textContent = timeLabel(engine.duration);
   button('demo').disabled = loading;
+  selector.disabled = loading;
+  input('guide').disabled = builtIn === null;
   button('mic').disabled = micPending;
   button('mic').textContent = engine.microphone ? 'Disable mic' : 'Enable mic';
   element('mic-state').textContent = engine.microphone ? 'Mic active' : micPending ? 'Waiting for permission' : 'Mic off';
@@ -170,19 +177,27 @@ function drawPitch(now: number) {
   trace.setAttribute('d', path);
 }
 
-async function startDemo() {
-  ++loadEpoch;
-  ++lyricEpoch;
-  const demo = makeDemo(engine.context);
-  trackTitle = demoName;
-  element('track-title').textContent = trackTitle;
-  engine.setBacking(demo);
-  setLyrics(parseLrc(demoLyrics), 'Demo lyrics');
-  await engine.play();
-  message('Original demo · acoustic guitar and timed lyrics.');
+async function loadSong(autoplay: boolean) {
+  const index = Number(selector.value);
+  const song = songs[index]!;
+  if (builtIn !== index) {
+    ++loadEpoch;
+    ++lyricEpoch;
+    const {backing,guide} = renderSong(engine.context, song);
+    builtIn = index;
+    element('track-title').textContent = song.title;
+    engine.setBacking(backing, guide);
+    setLyrics(parseLrc(songLyrics(song)), `${song.bpm} BPM · Original lyrics`);
+    stockLyrics = true;
+  }
+  if (autoplay) await engine.play();
+  message(`${song.title} · ${song.bpm} BPM. Four beats before the instrumental intro.`);
 }
 
-button('demo').addEventListener('click', () => void startDemo().catch(() => message('The demo could not start. Try Play again.')));
+button('demo').addEventListener('click', () => void loadSong(true).catch(() => message('The song could not start.')));
+selector.addEventListener('change', () => void loadSong(false).catch(() => message('Could not load this song.')));
+input('guide').addEventListener('change', () => engine.setGuide(input('guide').checked));
+
 button('play').addEventListener('click', () => {
   if (engine.playing) engine.pause();
   else void engine.play().catch(() => message('Playback could not start.'));
@@ -211,9 +226,10 @@ input('audio-file').addEventListener('change', async () => {
   try {
     const buffer = await engine.decode(file);
     if (request !== loadEpoch) return;
-    if (lyricSource === 'Demo lyrics') setLyrics([], '');
-    trackTitle = file.name.replace(/\.(mp3|wav)$/i, '');
-    element('track-title').textContent = trackTitle;
+    if (stockLyrics) setLyrics([], '');
+    stockLyrics = false;
+    builtIn = null;
+    element('track-title').textContent = file.name.replace(/\.(mp3|wav)$/i, '');
     engine.setBacking(buffer);
     message('Backing track ready.');
   } catch {
@@ -233,6 +249,7 @@ input('lyrics-file').addEventListener('change', async () => {
     if (request !== lyricEpoch) return;
     if (!lines.some(line => line.text)) throw new Error('Empty lyrics');
     setLyrics(lines, file.name);
+    stockLyrics = false;
     message('Synced lyrics ready.');
   } catch {
     if (request === lyricEpoch) message('No timed lyrics found. Use an LRC file with lines such as [00:12.50] Your lyric.');

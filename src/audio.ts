@@ -10,6 +10,10 @@ export class KaraokeAudio {
   private mix?: WaveShaperNode;
   private buffer?: AudioBuffer;
   private source?: AudioBufferSourceNode;
+  private guideBuffer?: AudioBuffer;
+  private guideSource?: AudioBufferSourceNode;
+  private guideGain?: GainNode;
+  private guideEnabled = false;
   private micStream?: MediaStream;
   private micInput?: MediaStreamAudioSourceNode;
   private micFilter?: BiquadFilterNode;
@@ -36,6 +40,9 @@ export class KaraokeAudio {
     this.monitor = ctx.createGain();
     this.monitor.gain.value = this.volume;
     this.backing.connect(this.monitor).connect(ctx.destination);
+    this.guideGain = ctx.createGain();
+    this.guideGain.gain.value = this.guideEnabled ? .54 : 0;
+    this.guideGain.connect(this.monitor);
 
     this.mix = ctx.createWaveShaper();
     const curve = new Float32Array(4097);
@@ -63,10 +70,11 @@ export class KaraokeAudio {
     return this.context.decodeAudioData(await file.arrayBuffer());
   }
 
-  setBacking(buffer: AudioBuffer) {
+  setBacking(buffer: AudioBuffer, guide?: AudioBuffer) {
     this.finishTake();
     this.pause();
     this.buffer = buffer;
+    this.guideBuffer = guide;
     this.offset = 0;
     this.changed();
   }
@@ -87,16 +95,25 @@ export class KaraokeAudio {
       source.disconnect();
       if (this.source !== source) return;
       this.source = undefined;
+      this.stopGuide();
       this.offset = this.duration;
       this.finishTake();
       this.changed();
     };
+    if (this.guideBuffer) {
+      const guide = ctx.createBufferSource();
+      guide.buffer = this.guideBuffer;
+      guide.connect(this.guideGain!);
+      this.guideSource = guide;
+      guide.start(this.started, this.offset);
+    }
     source.start(this.started, this.offset);
     this.changed();
   }
 
   pause() {
     this.playbackEpoch++;
+    this.stopGuide();
     this.offset = this.position;
     const source = this.source;
     this.source = undefined;
@@ -117,6 +134,17 @@ export class KaraokeAudio {
       if (this.offset >= this.duration - .015) this.finishTake();
       this.changed();
     }
+  }
+
+  private stopGuide() {
+    this.guideSource?.stop();
+    this.guideSource?.disconnect();
+    this.guideSource = undefined;
+  }
+
+  setGuide(enabled: boolean) {
+    this.guideEnabled = enabled;
+    if (this.guideGain && this.ctx) this.guideGain.gain.setTargetAtTime(enabled ? .54 : 0, this.ctx.currentTime, .02);
   }
 
   setVolume(volume: number) {
