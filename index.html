@@ -21,7 +21,12 @@
     <!-- day: the day of December this was made for, 1 to 24. name: the title of that day. -->
     <advent-badge day="20" name="Vibe karaoking"></advent-badge>
     <div class="stage-backdrop" aria-hidden="true">
-      <img src="./art/stage.webp" alt="" width="1672" height="941" fetchpriority="high" />
+      <div class="stage-frame">
+        <img src="./art/stage.webp" alt="" width="1672" height="941" fetchpriority="high" />
+        <i class="candle candle-left"></i><i class="candle candle-right"></i>
+        <div class="dust"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      </div>
+      <div class="stage-light"></div>
     </div>
     <main id="app"></main>
   </body>

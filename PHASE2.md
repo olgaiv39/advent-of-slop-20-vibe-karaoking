@@ -2,6 +2,8 @@
 
 ## Implemented
 
+- Full viewport stage, paper setlist, centered lyrics, fullscreen performance, recording console and session report.
+
 - Revised all 46 phrases. Word highlighting follows the same guide notes as pitch scoring. Imported LRC stays line-based.
 
 - Local MP3/WAV playback with pause, restart, seeking, and monitor volume.

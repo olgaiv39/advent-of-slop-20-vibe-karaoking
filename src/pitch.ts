@@ -13,6 +13,7 @@ export function noteName(midi: number) {
 }
 
 export class PitchReader {
+  rms = 0;
   private readonly time = new Float32Array(4096);
   private readonly wave = new Float32Array(4096);
   private readonly difference = new Float32Array(512);
@@ -35,7 +36,8 @@ export class PitchReader {
       this.wave[i] = value;
       power += value * value;
     }
-    if (length === 0 || Math.sqrt(power / length) < .008) return null;
+    this.rms = length ? Math.sqrt(power / length) : 0;
+    if (this.rms < .008) return null;
 
     // YIN cumulative mean normalized difference and first reliable minimum.
     const minLag = Math.max(2, Math.floor(rate / 1050));
