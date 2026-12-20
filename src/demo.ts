@@ -1,17 +1,19 @@
 import { landing } from './songs/landing';
 import { rust } from './songs/rust';
 import { sunday } from './songs/sunday';
-import { barTime, guideNotes, vocalTiming } from './songs/timing';
+import { barTime, guideNotes } from './songs/timing';
 import type { GuideOctave } from './songs/timing';
 import type { Song } from './songs/score';
 
 export const songs = [landing, rust, sunday];
 const chords: Record<string, number[]> = {
-  Em: [40,47,52,55,59,64], Cmaj7: [48,52,55,59,64], G: [43,50,55,59,62,67],
-  Dsus: [50,57,62,67,69], Am: [45,52,57,60,64], B7: [47,51,57,59,66],
-  C: [48,52,55,60,64], D: [50,57,62,66,69], Dm: [50,57,62,65,69],
-  Bb: [46,53,58,62,65], Gm: [43,50,55,58,62,67], A: [45,52,57,61,64],
-  F: [41,48,53,57,60,65], E7: [40,47,50,56,59,64], 'Em(add9)': [40,47,52,55,59,66],
+  Em: [40,47,52,55,59,64], Cmaj7: [48,52,55,59,64], G6: [43,50,55,59,64,67],
+  Dsus: [50,57,62,67,69], Am7: [45,52,55,60,64], B7: [47,51,57,59,66],
+  D: [50,57,62,66,69], Dm: [50,57,62,65,69], 'Dm(add9)': [50,57,62,65,76],
+  Bb: [46,53,58,62,65], Bbmaj7: [46,53,57,62,65], Gm: [43,50,55,58,62,67],
+  A: [45,52,57,61,64], Aadd9: [45,52,57,59,61,64], Dmaj7: [50,57,61,66,69],
+  F: [41,48,53,57,60,65], 'F#m': [42,49,54,57,61,66], E: [40,47,52,56,59,64],
+  Bm: [47,54,59,62,66], 'Em(add9)': [40,47,52,55,59,66],
 };
 const rate = 24000;
 const tau = Math.PI * 2;
@@ -38,11 +40,12 @@ export function renderVocalGuide(ctx: BaseAudioContext, song: Song, duration: nu
 
 export function renderSong(ctx: BaseAudioContext, song: Song, octave: GuideOctave = 0) {
   const beat = 60 / song.bpm;
-  const bars = song.sections.flatMap(([section, progression]) => progression.split(' ').map(chord => ({section,chord})));
-  const lines = vocalTiming(song);
-  const last = lines.at(-1)!;
+  const bars = song.sections.flatMap(([section, progression], part) =>
+    progression.split(' ').map((chord, phraseBar) => ({ section, chord, part, phraseBar })));
+  const lastChorus = song.sections.findLastIndex(([section]) => section === 'chorus');
+  const firstChorus = song.sections.findIndex(([section]) => section === 'chorus');
   const landing = song.feel === 'grunge', metal = song.feel === 'metal', sunday = song.feel === 'alternative';
-  const finish = sunday ? last.end + .043 : barTime(song, bars.length) + (metal ? 1.65 : 2);
+  const finish = barTime(song, bars.length) + (landing ? 2 : 1.65);
   const length = Math.ceil(rate * finish);
   const backing = ctx.createBuffer(2, length, rate);
   const left = backing.getChannelData(0), right = backing.getChannelData(1);
@@ -107,19 +110,16 @@ export function renderSong(ctx: BaseAudioContext, song: Song, octave: GuideOctav
     }
   }
 
-  function sungGuide(note: number, start: number, hold: number, gain: number, kind: 'bow' | 'hold') {
-    const f = hz(note), bow = kind === 'bow';
-    const tail = .16;
-    const from = Math.round(start * rate), end = Math.min(length, from + Math.round((hold + tail) * rate));
+  function bowedBass(note: number, start: number, hold: number, gain: number) {
+    const f = hz(note);
+    const from = Math.round(start * rate);
+    const end = Math.min(length, from + Math.round((hold + .16) * rate));
     for (let i = from; i < end; i++) {
       const t = (i - from) / rate;
-      const phase = tau * f * t + (bow ? .31 : .12) * Math.sin(tau * 5.2 * t) * Math.min(1, t * 3);
-      const tone = kind === 'hold'
-        ? .49 * Math.sin(phase * 2) + .27 * Math.sin(phase * 3) + .15 * Math.sin(phase * 4)
-        : .56 * Math.sin(phase) + .25 * Math.sin(phase * 2 + .2) + .12 * Math.sin(phase * 3 + .35);
-      const release = bow ? 14 : 26;
-      const level = Math.min(1, t * (bow ? 4 : 36), (end - i) / (rate * .044)) * Math.exp(-Math.max(0, t - hold) * release);
-      mix(tone * gain * level, i, bow ? .24 : .10);
+      const phase = tau * f * t + .31 * Math.sin(tau * 5.2 * t) * Math.min(1, t * 3);
+      const tone = .56 * Math.sin(phase) + .25 * Math.sin(phase * 2 + .2) + .12 * Math.sin(phase * 3 + .35);
+      const envelope = Math.min(1, t * 4, (end - i) / (rate * .044)) * Math.exp(-Math.max(0, t - hold) * 14);
+      mix(tone * gain * envelope, i, .24);
     }
   }
 
@@ -140,70 +140,87 @@ export function renderSong(ctx: BaseAudioContext, song: Song, octave: GuideOctav
   }
 
   for (let i = 0; i < 4; i++) tap(i * beat, i === 0 ? .17 : .12, 'stick');
-  for (const [bar, { section, chord }] of bars.entries()) {
-    if (section === 'pause' || (metal && bar === 33)) continue;
-    const notes = chords[chord]!, at = barTime(song, bar);
-    const chorus = section === 'chorus', ending = bar === bars.length - 1;
-    const exposed = (landing && bar >= 23) || (metal && section === 'bridge') || (sunday && bar >= 18 && bar < 26);
-    const sparse = exposed || section === 'intro' || section === 'outro';
 
-    if (sunday && section === 'bridge') {
-      // Narrow, slightly unsteady upper harmonics evoke a hold line.
-      for (const [i, offset] of [0, .75, 1.5, 2.5].entries()) {
-        const note = notes[(i + 1) % notes.length]! + (i % 2 ? 12 : 0);
-        sungGuide(note, at + offset * beat, .27, .046, 'hold');
-      }
-      guitar(notes[1]!, at + .06, .48, .065, -.11, 1);
-      continue;
-    }
+  for (const [bar, { section, chord, part, phraseBar }] of bars.entries()) {
+    if (section === 'pause') continue;
+    const voicing = chords[chord]!, at = barTime(song, bar);
+    const chorus = section === 'chorus', finalChorus = chorus && part === lastChorus;
+    const ending = bar === bars.length - 1;
+    const quiet = section === 'intro' || section === 'bridge' || section === 'outro' || (landing && finalChorus);
+    const interlude = section === 'interlude';
+    const level = quiet ? (landing ? .57 : .67) : chorus ? .91 : interlude ? .76 : .68;
+    const lift = finalChorus && !landing ? 1 + .029 * phraseBar : 1;
 
-    const level = (sparse ? .63 : chorus ? .91 : .75) * (metal && bar >= 27 && !ending ? 1 + .05 * (bar - 27) : 1);
-    const brush = !sparse && chorus && !metal;
-    if (ending && !sunday) {
-      notes.forEach((note, i) => guitar(note, at + i * .031, 3.3, .15 * level, -.14 + i * .029, i));
-    } else if (chorus && !(landing && bar >= 27)) {
-      const accents = sunday ? (bar % 2 ? [0, 1.25, 2.5] : [0, 1.5, 3, 3.5])
-        : metal ? [0, 1.75, 2.75] : [0, 1.5, 2.75];
-      accents.forEach((offset, i) => {
+    if (ending) {
+      voicing.forEach((note, i) => guitar(note, at + i * .033, landing ? 4.3 : 3.2,
+        .15 * level, -.16 + i * .037, i));
+    } else if (chorus && !(landing && finalChorus)) {
+      const pulses = sunday
+        ? (phraseBar % 4 === 3 ? [0, .75, 2.25, 3.25] : [0, 1.5, 2.75, 3.5])
+        : metal ? (phraseBar % 2 ? [0, 2.5] : [0, 1.5, 3.25]) : [0, 1.75, 3];
+      pulses.forEach((offset, i) => {
         const up = i % 2 === 1;
-        notes.forEach((_, j) => {
-          const s = up ? notes.length - j - 1 : j;
-          const time = at + offset * beat + j * (up ? .014 : .025) + noise() * .0035;
-          guitar(notes[s]!, Math.max(at, time), .61, level * (i === 0 ? .178 : .118) * (1 - j * .058), -.14 + s * .027, s);
+        voicing.forEach((_, j) => {
+          const string = up ? voicing.length - j - 1 : j;
+          if (up && j >= voicing.length - 1) return;
+          const time = at + offset * beat + j * (up ? .012 : .026) + noise() * .004;
+          const velocity = level * lift * (i === 0 ? .165 : .119) * (1 - j * .054);
+          const duration = sunday && i % 2 ? .28 : metal ? .94 : .62;
+          guitar(voicing[string]!, Math.max(at, time), duration, velocity, -.21 + string * .05, string);
         });
       });
     } else {
-      const pattern = landing ? (bar === 0 || bar === 1 ? [0, 3, 4, 2, 5, 4] : bar % 2 ? [0, 4, 3, 1, 5, 2] : [0, 2, 4, 3, 5, 4])
-        : metal ? [0, 2, 4, 3, 1, 3, 5, 4] : [0, 3, 4, 2, 5, 3];
-      const offsets = landing ? [0, .68, 1.17, 1.88, 2.51, 3.19] : sunday ? [0, .50, 1.50, 2, 2.56, 3.48] : undefined;
+      const pattern = landing ? (phraseBar % 2 ? [0, 4, 2, 5, 3, 4] : [0, 3, 1, 4, 3, 5])
+        : metal ? (phraseBar % 2 ? [0, 2, 3, 1, 4, 2, 3] : [0, 2, 1, 3, 2, 4, 3])
+          : (phraseBar % 2 ? [0, 4, 2, 4, 3, 1] : [0, 3, 4, 2, 5, 4]);
+      const offsets = landing ? [0, .64, 1.17, 1.91, 2.56, 3.23]
+        : metal ? [0, .5, 1.1, 1.59, 2.10, 2.79, 3.42] : [0, .75, 1.47, 2, 2.77, 3.51];
       pattern.forEach((s, i) => {
-        if (exposed && i > 4 && bar % 2) return;
-        const time = at + (offsets?.[i] ?? i * .5) * beat;
-        guitar(notes[s % notes.length]!, Math.max(at, time + .009 + noise() * .008), sparse ? 1.03 : .81,
-          level * (i === 0 ? .30 : .21) * (1 + noise() * .18), -.19 + s * .044, s);
+        if (section === 'bridge' && i >= 4) return;
+        const time = at + offsets[i]! * beat + .009 + noise() * .008;
+        const hold = sunday && section === 'verse' ? (i % 3 ? .28 : .54) : quiet ? 1.08 : .78;
+        guitar(voicing[s % voicing.length]!, Math.max(at, time), hold,
+          level * (i === 0 ? .33 : .23) * (1 + noise() * .20), -.19 + s * .04, s);
       });
-      if (bar > 0 && bar % 3 === 1 && bars[bar - 1]?.chord !== chord) tap(at + .019, level * .026, 'fret');
+      if (bar > 0 && phraseBar % 4 === 1 && bars[bar - 1]?.chord !== chord) tap(at + .019, level * .039, 'fret');
     }
 
-    if ((!sparse || (landing && bar >= 5 && bar < 18)) && !(landing && bar >= 27) && !ending) {
-      const low = bassRegister(notes[0]!);
-      const fifth = bassRegister(notes[1]!);
+    // A small answering figure changes with the harmony at section boundaries.
+    if (interlude || (!ending && section === 'intro' && phraseBar > 0)) {
+      const upper = voicing.at(-1)!;
+      const middle = voicing.at(-2)!;
+      const intervals = landing ? [[.90, upper], [2.28, middle], [3.19, upper]]
+        : metal ? [[1.14, upper - 12], [2.22, middle], [3.15, voicing[1]!]]
+          : [[.49, middle], [1.73, upper], [2.30, middle], [3.43, voicing[2]!]];
+      intervals.forEach(([offset, pitch], i) => guitar(pitch!, at + offset! * beat, i === 1 ? .7 : .43,
+        level * .116, .14 + i * .018, 3 + i % 2));
+    }
+
+    if (!ending && !quiet && !(landing && section === 'verse' && part < firstChorus && phraseBar < 3)) {
+      const low = bassRegister(voicing[0]!);
       const next = chords[bars[bar + 1]?.chord ?? chord]!;
-      const pass = bassRegister(next[0]!) + (bar % 2 ? -2 : 2);
-      const figure = sunday ? [[.04, low], [1.50, fifth], [2.50, low + 12], [3.51, pass]]
-        : metal ? [[.03, low], [1.95, fifth], [3.42, pass]]
-          : [[chorus ? .04 : .27, low], [chorus ? 1.68 : 2.18, chorus ? fifth : low + 12], [3.48, pass]];
+      const pass = bassRegister(next[0]!) + (phraseBar % 2 ? -2 : 2);
+      const mid = bassRegister(voicing[phraseBar % 2 === 0 ? 2 : 1]!);
+      const figure = sunday
+        ? (phraseBar % 4 === 1 ? [[0, low], [1.23, low + 12], [2.49, mid], [3.47, pass]]
+            : [[.05, low], [1.52, mid], [2.72, low + 12], [3.49, pass]])
+        : metal
+          ? (phraseBar % 4 === 3 ? [[.04, low], [1.52, low + 12], [2.98, pass]]
+              : [[.02, low], [2.04, mid], [3.42, pass]])
+          : [[chorus ? .04 : .27, low], [chorus ? 1.69 : 2.18, chorus ? mid : low + 12], [3.42, pass]];
       figure.forEach(([offset, pitch], i) => bass(pitch!, at + offset! * beat, i === 0 ? .87 : .44,
-        level * (i === 0 ? .20 : .138) * (1 + noise() * .1), i === 2 && bar % 3 === 0 ? -1.35 : 0));
+        level * (i === 0 ? .211 : .151) * (1 + noise() * .13), i === figure.length - 1 && phraseBar % 3 === 0 ? -1.35 : 0));
     }
-    if (metal && bar >= 4 && !sparse && (chorus || bar % 2 === 0)) {
-      sungGuide(bassRegister(notes[chorus ? 1 : 0]!), at + .20, beat * 2.85, level * .073, 'bow');
+    if (metal && !quiet && (chorus || (part > firstChorus && section === 'verse' && phraseBar % 2 === 1))) {
+      bowedBass(bassRegister(voicing[chorus && phraseBar % 4 !== 0 ? 1 : 0]!), at + .24,
+        beat * (chorus ? 3.05 : 2.25), level * lift * .092);
     }
-    if (brush || (sunday && !sparse && bar >= 3 && !ending)) {
-      tap(at + .008, level * .12, 'kick');
-      tap(at + beat * (sunday ? 1.50 : 2.015), level * .14, 'brush');
-      if (bar % 2 === 0) tap(at + beat * (sunday ? 3 : 2.70), level * .095, 'kick');
-      if (chorus && bar % 4 !== 3) tap(at + beat * 3.52, level * .14, 'brush');
+    if (!quiet && (chorus || (sunday && section === 'verse' && phraseBar > 0))) {
+      tap(at + .008, level * (metal ? .131 : .119), 'kick');
+      const backbeat = sunday && phraseBar % 2 === 0 ? 1.51 : 2.015;
+      tap(at + beat * backbeat, level * (metal ? .10 : .159), 'brush');
+      if (phraseBar % 2 === 0) tap(at + beat * (sunday ? 2.79 : 2.70), level * .095, 'kick');
+      if (chorus && phraseBar % 4 === 2) tap(at + beat * 3.53, level * .125, 'brush');
     }
   }
 
@@ -226,12 +243,14 @@ export function renderSong(ctx: BaseAudioContext, song: Song, octave: GuideOctav
   for (const [bar, { section }] of bars.entries()) {
     if (section === 'pause') silence(barTime(song, bar) - .08, barTime(song, bar + 1));
   }
-  if (sunday) {
-    for (const bar of [10, 31]) silence(barTime(song, bar) - beat * .80, barTime(song, bar));
+  // Distinct breaths before the loud entries. The score still provides
+  // a steady count-in and the transport keeps moving through every rest.
+  for (const [bar, { section, phraseBar }] of bars.entries()) {
+    if (section === 'chorus' && phraseBar === 0 && sunday) {
+      silence(barTime(song, bar) - beat * .68, barTime(song, bar));
+    }
   }
-  if (metal) silence(barTime(song, 33) - .58, barTime(song, 34));
-
-  const tail = Math.min(length, Math.round(rate * (sunday ? .031 : .16)));
+  const tail = Math.min(length, Math.round(rate * .16));
   for (let i = 0; i < tail; i++) {
     const gain = (tail - 1 - i) / tail;
     const pos = length - tail + i;

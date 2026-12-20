@@ -34,7 +34,6 @@ button:disabled, .switch:has(input:disabled) { opacity: .48; cursor: default; }
   background: radial-gradient(ellipse at 55% 44%, #312015, #110d0b 76%);
   --key: 245, 163, 91;
   --energy: 0;
-  --cue-dim: 0;
 }
 .stage-frame {
   position: absolute;
@@ -68,7 +67,7 @@ body[data-song="0"] .stage-light {
 body[data-song="1"] .stage-light {
   background: radial-gradient(ellipse at 72% 24%, #d854579c, transparent 52%),
     radial-gradient(ellipse at 16% 39%, #74529e69, transparent 62%);
-  opacity: calc(.19 + var(--energy) * .12 - var(--cue-dim) * .18);
+  opacity: calc(.19 + var(--energy) * .12);
 }
 body[data-song="2"] .stage-light {
   background: radial-gradient(ellipse at 51% 14%, #ffc47fb5, transparent 54%);
@@ -490,3 +489,16 @@ dialog::backdrop { background: #100a07b3; }
   font: inherit;
 }
 .octave:has(select:disabled) { opacity: .48; }
+
+.console-link {
+  min-height: 28px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: #f0c497;
+  font-size: .78rem;
+  font-weight: 400;
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+.console-link:hover { background: transparent; color: #ffe4c1; }
