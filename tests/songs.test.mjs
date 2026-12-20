@@ -3,7 +3,7 @@ import test from 'node:test';
 import { createServer } from 'vite';
 
 const vite = await createServer({ server: { middlewareMode: true }, appType: 'custom' });
-const { renderSong, songs } = await vite.ssrLoadModule('/src/demo.ts');
+const { renderSong, renderVocalGuide, songs } = await vite.ssrLoadModule('/src/demo.ts');
 const { barTime, guideNotes, songCues, vocalTiming } = await vite.ssrLoadModule('/src/songs/timing.ts');
 const { analyse, referenceAt } = await vite.ssrLoadModule('/src/analytics.ts');
 await vite.close();
@@ -25,32 +25,32 @@ Leave the last light on the landing
 I’m not ready for the dark`,
 `My father taught me how to stand
 How to shake a stranger’s hand
-How to take a decent punch
-We never talked about the rest
+How to be the son he never had
+And never let him see me sad
 Rust and silence in my chest
 All this iron, all this weight
 I spent my life becoming strong
 And learned to feel a little late
-My boy came home with swollen eyes
+My little girl came home in tears
 I heard my father in my voice
-I nearly told him not to cry
-Then sat beside him on the stairs
+I nearly told her not to cry
+Then sat beside her on the stairs
 Rust and silence in my chest
 All this iron, all this weight
 I couldn’t say the words I needed
 But I stayed`,
 `Wake up, dress up, sell another hour
 Buy your freedom with your purchasing power
-Smile for the camera, straighten your tie
-Everybody’s living the dream, right?
+Speak your mind, but watch your tone
+Be independent, die alone
 Congratulations!
 You survived another week
 Here’s your little weekend
 Try to get some sleep
-My daughter drew the family today
-A house, a dog, a tree
-I asked her where her daddy was
-She drew a little screen for me
+They asked me where I’d be in five
+If I had plans to be a wife
+I said I’d like to run this place
+You should have seen the chairman’s face
 Please hold the line
 Your life is important to us
 Congratulations!
@@ -85,7 +85,7 @@ for (const [index, song] of songs.entries()) {
       const phrase = song.phrases[i], next = lines[i + 1];
       assert.equal(line.cue.words.length, line.cue.text.split(' ').length, line.cue.text);
       assert.equal([...phrase[3]].reduce((sum, count) => sum + Number(count), 0), line.notes.length, line.cue.text);
-      assert.ok(line.notes.every(note => note.midi >= 45 && note.midi <= 70), line.cue.text);
+      if (line.cue.kind === 'lyric') assert.ok(line.notes.every(note => note.midi >= 57 && note.midi <= 72), line.cue.text);
       assert.ok(!next || next.cue.time - line.end > .18, line.cue.text);
       for (const word of line.cue.words) {
         assert.ok(Number.isFinite(word.start) && word.end > word.start);
@@ -97,6 +97,9 @@ for (const [index, song] of songs.entries()) {
     for (const line of spoken) {
       const frames = line.notes.map(note => ({ time: note.start, segment: 1, midi: 60, confidence: 1, reference: referenceAt(guide, note.start) }));
       assert.equal(analyse(frames, true).accuracy, undefined);
+    }
+    for (const octave of [-1, 1]) {
+      assert.deepEqual(guideNotes(song, octave), guide.map(note => ({ ...note, midi: note.midi + octave * 12 })));
     }
     const vocal = guide[0];
     assert.equal(analyse([{ time: vocal.start, segment: 1, midi: vocal.midi + 12, confidence: 1, reference: vocal }], true).accuracy, 100);
@@ -144,3 +147,25 @@ for (const [index, song] of songs.entries()) {
     console.log(song.title, backing.duration.toFixed(2) + 's', JSON.stringify(levels));
   });
 }
+
+test('guide octave rendering changes frequency without changing timing', () => {
+  const song = songs[1], note = guideNotes(song)[0];
+  const sampleRate = 24000;
+  const start = note.start + .06, end = note.end - .04;
+  const span = end - start;
+
+  function crossings(octave) {
+    const buffer = renderVocalGuide(ctx, song, note.end + .1, octave);
+    const data = buffer.getChannelData(0);
+    assert.ok(data.slice(0, Math.floor(note.start * sampleRate)).every(value => value === 0));
+    let count = 0;
+    for (let i = Math.ceil(start * sampleRate); i < Math.floor(end * sampleRate); i++) {
+      if (data[i - 1] <= 0 && data[i] > 0) count++;
+    }
+    return count / span;
+  }
+
+  const base = crossings(0);
+  assert.ok(Math.abs(crossings(-1) / base - .5) < .035);
+  assert.ok(Math.abs(crossings(1) / base - 2) < .035);
+});

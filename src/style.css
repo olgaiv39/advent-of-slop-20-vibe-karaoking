@@ -479,3 +479,14 @@ dialog::backdrop { background: #100a07b3; }
   .dust { display: none; }
   .stage-light, body[data-song] .stage-light, body[data-lighting] .stage-light { opacity: .11; }
 }
+
+.octave select {
+  max-width: 7rem;
+  border: 1px solid #79614d;
+  border-radius: 2px;
+  padding: 3px 4px;
+  background: #251a14;
+  color: #f0dfc8;
+  font: inherit;
+}
+.octave:has(select:disabled) { opacity: .48; }

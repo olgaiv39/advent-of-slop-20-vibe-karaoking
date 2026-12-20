@@ -100,13 +100,7 @@ export class KaraokeAudio {
       this.finishTake();
       this.changed();
     };
-    if (this.guideBuffer) {
-      const guide = ctx.createBufferSource();
-      guide.buffer = this.guideBuffer;
-      guide.connect(this.guideGain!);
-      this.guideSource = guide;
-      guide.start(this.started, this.offset);
-    }
+    this.startGuide(this.started, this.offset);
     source.start(this.started, this.offset);
     this.changed();
   }
@@ -134,6 +128,25 @@ export class KaraokeAudio {
       if (this.offset >= this.duration - .015) this.finishTake();
       this.changed();
     }
+  }
+
+  replaceGuide(buffer: AudioBuffer) {
+    this.stopGuide();
+    this.guideBuffer = buffer;
+    if (this.source && this.ctx) {
+      const now = this.ctx.currentTime;
+      const position = this.offset + now - this.started;
+      this.startGuide(now, position);
+    }
+  }
+
+  private startGuide(time: number, position: number) {
+    if (!this.ctx || !this.guideBuffer || position >= this.guideBuffer.duration) return;
+    const guide = this.ctx.createBufferSource();
+    guide.buffer = this.guideBuffer;
+    guide.connect(this.guideGain!);
+    this.guideSource = guide;
+    guide.start(time, position);
   }
 
   private stopGuide() {
@@ -274,3 +287,4 @@ export class KaraokeAudio {
     }
   }
 }
+

@@ -41,8 +41,11 @@ export function vocalTiming(song: Song) {
   });
 }
 
-export function guideNotes(song: Song): ReferenceNote[] {
-  return vocalTiming(song).flatMap(({ cue, notes }) => cue.kind === 'spoken' ? [] : notes);
+export type GuideOctave = -1 | 0 | 1;
+
+export function guideNotes(song: Song, octave: GuideOctave = 0): ReferenceNote[] {
+  return vocalTiming(song).flatMap(({ cue, notes }) =>
+    cue.kind === 'spoken' ? [] : notes.map(note => ({ ...note, midi: note.midi + 12 * octave })));
 }
 
 export function songCues(song: Song): SongCue[] {

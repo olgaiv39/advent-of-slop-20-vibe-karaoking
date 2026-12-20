@@ -1,8 +1,8 @@
 import './style.css';
 import { KaraokeAudio } from './audio';
-import { renderSong, songs } from './demo';
+import { renderSong, renderVocalGuide, songs } from './demo';
 import { barTime, guideNotes, songCues } from './songs/timing';
-import type { SongCue } from './songs/timing';
+import type { GuideOctave, SongCue } from './songs/timing';
 import { lyricAt, parseLrc } from './lyrics';
 import type { Lyric } from './lyrics';
 import { noteName, PitchReader } from './pitch';
@@ -46,6 +46,13 @@ root.innerHTML = `
         <button id="play" class="primary" disabled>Play</button>
         <button id="restart" class="metal-button" disabled>Restart</button>
         <label class="switch guide"><input id="guide" type="checkbox" disabled> Vocal guide</label>
+        <label class="switch octave">Guide octave
+          <select id="guide-octave" disabled>
+            <option value="-1">Lower</option>
+            <option value="0" selected>Alto / mezzo</option>
+            <option value="1">Higher</option>
+          </select>
+        </label>
         <button id="mic" class="metal-button">Enable mic</button>
         <button id="record" class="metal-button" disabled><span class="dot" aria-hidden="true"></span><span id="record-label">Record take</span></button>
         <button id="last-take" class="metal-button" hidden>Last take</button>
@@ -180,7 +187,7 @@ function showReview(frames: PitchFrame[], hasReference: boolean, duration: numbe
   add('Performance duration', timeLabel(duration));
   add('Pitch stability', result.stability === undefined ? 'No sustained notes measured' : `${Math.round(result.stability)} cents variation`);
   element('score-note').textContent = hasReference
-    ? 'Accuracy uses clear voiced samples during guide notes and allows octave shifts. Stability measures variation within sustained notes.'
+    ? 'Accuracy uses clear voiced samples during guide notes and allows octave shifts. The pitch chart follows the selected guide octave.'
     : 'This track has no reference melody. Stability uses continuous, steady-pitch passages.';
   const graph = element('take-timeline');
   graph.hidden = true;
@@ -290,7 +297,8 @@ function refresh() {
     choice.disabled = loading;
     choice.setAttribute('aria-pressed', String(index === builtIn));
   });
-  input('guide').disabled = builtIn === null;
+  input('guide').disabled = loading || builtIn === null;
+  octaveSelect.disabled = loading || builtIn === null;
   button('mic').disabled = micPending;
   button('mic').textContent = engine.microphone ? 'Disable mic' : 'Enable mic';
   element('mic-state').textContent = engine.microphone ? 'Mic active' : micPending ? 'Waiting for permission' : 'Mic off';
@@ -342,14 +350,22 @@ function drawPitch(now: number) {
   trace.setAttribute('d', path);
 }
 
-let cachedSong: { index: number; track: ReturnType<typeof renderSong> } | undefined;
+const octaveSelect = element<HTMLSelectElement>('guide-octave');
+let guideOctave: GuideOctave = 0;
+let cachedSong: { index: number; octave: GuideOctave; track: ReturnType<typeof renderSong> } | undefined;
 
 async function loadSong(index: number) {
   const song = songs[index]!;
   if (builtIn !== index) {
     ++loadEpoch;
     ++lyricEpoch;
-    if (cachedSong?.index !== index) cachedSong = { index, track: renderSong(engine.context, song) };
+    if (cachedSong?.index !== index) {
+      cachedSong = { index, octave: guideOctave, track: renderSong(engine.context, song, guideOctave) };
+    } else if (cachedSong.octave !== guideOctave) {
+      const { backing } = cachedSong.track;
+      cachedSong.track.guide = renderVocalGuide(engine.context, song, backing.duration, guideOctave);
+      cachedSong.octave = guideOctave;
+    }
     const { backing, guide } = cachedSong.track;
     builtIn = index;
     element('track-title').textContent = song.title;
@@ -437,6 +453,20 @@ document.addEventListener('keydown', event => {
   }
 });
 input('guide').addEventListener('change', () => engine.setGuide(input('guide').checked));
+octaveSelect.addEventListener('change', () => {
+  const octave = Number(octaveSelect.value);
+  if (builtIn === null || !cachedSong || (octave !== -1 && octave !== 0 && octave !== 1)) return;
+  const song = songs[builtIn]!;
+  const guide = renderVocalGuide(engine.context, song, cachedSong.track.backing.duration, octave);
+  guideOctave = octave;
+  cachedSong.octave = octave;
+  cachedSong.track.guide = guide;
+  engine.replaceGuide(guide);
+  if (capture) {
+    capture.score = guideNotes(song, octave);
+    capture.last = undefined;
+  }
+});
 
 button('play').addEventListener('click', () => {
   if (engine.playing) engine.pause();
@@ -520,7 +550,7 @@ button('record').addEventListener('click', async () => {
     takePlayer.pause();
     capture = {
       start: engine.context.currentTime,
-      score: builtIn === null ? undefined : guideNotes(songs[builtIn]!),
+      score: builtIn === null ? undefined : guideNotes(songs[builtIn]!, guideOctave),
       frames: [], segment: 0, trackEpoch: loadEpoch,
     };
     await engine.startTake();

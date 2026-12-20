@@ -8,7 +8,7 @@ One microphone. One take. Choose an original song from the paper setlist and sin
 
 ## Audio and privacy
 
-TypeScript and Vite serve a static browser app. Web Audio renders deterministic plucked strings, bass, restrained drums and a shared short room response. The vocal score drives word highlighting, the optional guide and pitch scoring. Spoken lines are timed and excluded from reference scoring.
+TypeScript and Vite serve a static browser app. Web Audio renders deterministic plucked strings, bass, restrained drums and a shared short room response. The vocal score drives word highlighting, the optional guide and pitch scoring. The guide defaults to the alto / mezzo register and can be shifted an octave up or down without interrupting the backing. Spoken lines are timed and excluded from reference scoring.
 
 The microphone is opt-in. YIN tracks a single clear voice to estimate range, sustained pitch stability and, for the built-in melodies, octave-tolerant pitch accuracy. The mic feeds the analyser and the recording mix. Guide audio goes to the speaker path. Recordings, playback and imports stay on the device. Takes are held in memory until downloaded. Capture needs HTTPS or localhost and a browser with MediaRecorder support. Imported songs report measured vocal stats.
 

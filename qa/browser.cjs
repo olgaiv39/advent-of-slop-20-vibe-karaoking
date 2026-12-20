@@ -119,7 +119,17 @@ async function soundFixture(decoded) {
       await page.waitForTimeout(100);
       assert.equal(await page.locator('#elapsed').textContent(), elapsed);
       await page.locator('#guide').check();
+      await page.locator('#play').click();
+      await exact('#play','Pause');
+      const monitor = await page.evaluateHandle(()=>[...window.activeSources].find(node=>node.buffer.numberOfChannels===2));
+      await page.locator('#guide-octave').selectOption('-1');
+      await page.locator('#guide-octave').selectOption('1');
+      await page.locator('#guide-octave').selectOption('0');
+      assert.ok(await monitor.evaluate(node=>window.activeSources.has(node)));
+      await monitor.dispose();
       await page.locator('#guide').uncheck();
+      await page.locator('#play').click();
+      await exact('#play','Play');
       await seek(3.9);
       await exact('#current', 'Instrumental');
       await exact('#previous', '');
@@ -162,6 +172,7 @@ async function soundFixture(decoded) {
 
     await page.locator('#audio-file').setInputFiles(tmp+'/concert-backing.mp3');
     await exact('#status','Backing track ready.');
+    assert.equal(await page.locator('#guide-octave').isDisabled(),true);
     await page.locator('#audio-file').setInputFiles(tmp+'/concert-backing.wav');
     await exact('#status','Backing track ready.');
     await page.locator('#lyrics-file').setInputFiles({name:'fixture.lrc',mimeType:'text/plain',buffer:Buffer.from('[00:00.40] First line\n[00:02.30] Second line')});

@@ -2,6 +2,7 @@ import { landing } from './songs/landing';
 import { rust } from './songs/rust';
 import { sunday } from './songs/sunday';
 import { barTime, guideNotes, vocalTiming } from './songs/timing';
+import type { GuideOctave } from './songs/timing';
 import type { Song } from './songs/score';
 
 export const songs = [landing, rust, sunday];
@@ -17,7 +18,25 @@ const tau = Math.PI * 2;
 const hz = (note: number) => 440 * 2 ** ((note - 69) / 12);
 const bassRegister = (note: number) => note > 47 ? note - 12 : note;
 
-export function renderSong(ctx: BaseAudioContext, song: Song) {
+export function renderVocalGuide(ctx: BaseAudioContext, song: Song, duration: number, octave: GuideOctave = 0) {
+  const guide = ctx.createBuffer(1, Math.round(duration * rate), rate);
+  const samples = guide.getChannelData(0);
+  for (const note of guideNotes(song, octave)) {
+    const f = hz(note.midi);
+    const start = Math.round(note.start * rate);
+    const end = Math.min(samples.length, start + Math.round((note.end - note.start) * rate));
+    for (let i = start; i < end; i++) {
+      const t = (i - start) / rate;
+      const phase = tau * f * t + .12 * Math.sin(tau * 5.2 * t) * Math.min(1, t * 3);
+      const envelope = Math.min(1, t * 36, (end - i) / (rate * .044));
+      samples[i]! += (.56 * Math.sin(phase) + .25 * Math.sin(phase * 2 + .2)
+        + .12 * Math.sin(phase * 3 + .35)) * .20 * envelope;
+    }
+  }
+  return guide;
+}
+
+export function renderSong(ctx: BaseAudioContext, song: Song, octave: GuideOctave = 0) {
   const beat = 60 / song.bpm;
   const bars = song.sections.flatMap(([section, progression]) => progression.split(' ').map(chord => ({section,chord})));
   const lines = vocalTiming(song);
@@ -25,8 +44,8 @@ export function renderSong(ctx: BaseAudioContext, song: Song) {
   const landing = song.feel === 'grunge', metal = song.feel === 'metal', sunday = song.feel === 'alternative';
   const finish = sunday ? last.end + .043 : barTime(song, bars.length) + (metal ? 1.65 : 2);
   const length = Math.ceil(rate * finish);
-  const backing = ctx.createBuffer(2, length, rate), guide = ctx.createBuffer(1, length, rate);
-  const left = backing.getChannelData(0), right = backing.getChannelData(1), melody = guide.getChannelData(0);
+  const backing = ctx.createBuffer(2, length, rate);
+  const left = backing.getChannelData(0), right = backing.getChannelData(1);
   let seed = 39117 + song.bpm;
   function noise() {
     seed = (Math.imul(seed,1664525) + 1013904223) >>> 0;
@@ -88,9 +107,9 @@ export function renderSong(ctx: BaseAudioContext, song: Song) {
     }
   }
 
-  function sungGuide(note: number, start: number, hold: number, gain: number, kind: 'bow' | 'guide' | 'hold') {
+  function sungGuide(note: number, start: number, hold: number, gain: number, kind: 'bow' | 'hold') {
     const f = hz(note), bow = kind === 'bow';
-    const tail = kind === 'guide' ? 0 : .16;
+    const tail = .16;
     const from = Math.round(start * rate), end = Math.min(length, from + Math.round((hold + tail) * rate));
     for (let i = from; i < end; i++) {
       const t = (i - from) / rate;
@@ -100,8 +119,7 @@ export function renderSong(ctx: BaseAudioContext, song: Song) {
         : .56 * Math.sin(phase) + .25 * Math.sin(phase * 2 + .2) + .12 * Math.sin(phase * 3 + .35);
       const release = bow ? 14 : 26;
       const level = Math.min(1, t * (bow ? 4 : 36), (end - i) / (rate * .044)) * Math.exp(-Math.max(0, t - hold) * release);
-      if (kind === 'guide') melody[i]! += tone * gain * level;
-      else mix(tone * gain * level, i, bow ? .24 : .10);
+      mix(tone * gain * level, i, bow ? .24 : .10);
     }
   }
 
@@ -189,8 +207,6 @@ export function renderSong(ctx: BaseAudioContext, song: Song) {
     }
   }
 
-  for (const note of guideNotes(song)) sungGuide(note.midi, note.start, note.end - note.start, .20, 'guide');
-
   // Shared early reflections. Apply pauses after the reflections so that
   // the band and the room both fall away before the next entry.
   const short = Math.round(rate * .035), spacing = Math.round(rate * .069);
@@ -221,7 +237,6 @@ export function renderSong(ctx: BaseAudioContext, song: Song) {
     const pos = length - tail + i;
     left[pos]! *= gain;
     right[pos]! *= gain;
-    melody[pos]! *= gain;
   }
   let peak = 0, squares = 0;
   for (let i = 0; i < length; i++) {
@@ -234,5 +249,5 @@ export function renderSong(ctx: BaseAudioContext, song: Song) {
     left[i]! *= gain;
     right[i]! *= gain;
   }
-  return { backing, guide };
+  return { backing, guide: renderVocalGuide(ctx, song, backing.duration, octave) };
 }
