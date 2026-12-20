@@ -1,6 +1,6 @@
 # Unplugged After Midnight
 
-One microphone. One take. Choose an original song from the paper setlist and sing on a small acoustic stage, or bring a local MP3, WAV and timed LRC. [Open the studio](https://olgaiv39.github.io/advent-of-slop-20-vibe-karaoking/).
+One microphone. One take. Choose an original song from the paper setlist and sing on a small acoustic stage, or bring a local MP3, WAV and timed LRC. [Open the studio](https://olgaiv39.github.io/advent-of-slop-20-vibe-karaoking/) · [Day 20 — Vibe karaoking](https://advent-of-slop.quesma.com/day/20/)
 
 - **Last Light on the Landing** follows the habits that outlast a relationship. A fingerpicked motif returns alone before the final open chord.
 - **Rust and Silence** moves from inherited restraint to a quiet decision to stay. Low strings give way to a pause and a sparse ending.
