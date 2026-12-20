@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const { chromium } = require('playwright');
 const { execFileSync } = require('node:child_process');
+const { path: ffmpeg } = require('@ffmpeg-installer/ffmpeg');
 
 const live = process.env.KARAOKE_URL;
 const url = live || 'http://127.0.0.1:4173/advent-of-slop-20-vibe-karaoking/';
@@ -21,7 +22,7 @@ function tone(hz, seconds) {
   const tmp=process.env.RUNNER_TEMP || '/tmp';
   await fs.writeFile(tmp+'/virtual-mic.wav',tone(164.81,10));
   await fs.writeFile(tmp+'/backing.wav',tone(330,7));
-  execFileSync('ffmpeg',['-hide_banner','-loglevel','error','-y','-i',tmp+'/backing.wav',tmp+'/backing.mp3']);
+  execFileSync(ffmpeg,['-hide_banner','-loglevel','error','-y','-i',tmp+'/backing.wav',tmp+'/backing.mp3']);
   const opts={executablePath:process.env.CHROME_BIN || undefined,args:['--no-sandbox','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--use-file-for-fake-audio-capture='+tmp+'/virtual-mic.wav']};
   const browser=await chromium.launch(opts);
   try{
@@ -83,7 +84,7 @@ function tone(hz, seconds) {
     await link.click();
     const take=await pending;
     assert.equal(await take.failure(),null);
-    const decoded=execFileSync('ffmpeg',['-hide_banner','-loglevel','error','-i',await take.path(),'-f','f32le','-ac','1','-ar','16000','pipe:1']);
+    const decoded=execFileSync(ffmpeg,['-hide_banner','-loglevel','error','-i',await take.path(),'-f','f32le','-ac','1','-ar','16000','pipe:1']);
     const start=4800, stop=16000;
     assert.ok(decoded.length/4>stop,'The mix decodes and contains a full second.');
     let peak=0;

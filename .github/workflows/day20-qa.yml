@@ -21,7 +21,7 @@ jobs:
       - run: pnpm build
       - name: Test browser capture and playback
         run: |
-          npm install --prefix "$RUNNER_TEMP/qa" playwright
+          npm install --prefix "$RUNNER_TEMP/qa" playwright @ffmpeg-installer/ffmpeg --no-audit --no-fund
           export NODE_PATH="$RUNNER_TEMP/qa/node_modules"
           export CHROME_BIN="$(command -v google-chrome)"
           if [ -z "$CHROME_BIN" ]; then
