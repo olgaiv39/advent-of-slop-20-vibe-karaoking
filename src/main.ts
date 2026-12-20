@@ -1,8 +1,6 @@
 import './style.css';
 import { KaraokeAudio } from './audio';
-import { renderSong, renderVocalGuide, songs } from './demo';
-import { barTime, guideNotes, songCues } from './songs/timing';
-import type { GuideOctave, SongCue } from './songs/timing';
+
 import { lyricAt, parseLrc } from './lyrics';
 import type { Lyric } from './lyrics';
 import { noteName, PitchReader } from './pitch';
@@ -10,19 +8,19 @@ import { analyse, referenceAt } from './analytics';
 import type { PitchFrame, ReferenceNote } from './analytics';
 
 const root = document.querySelector<HTMLElement>('#app')!;
-const songStyles = ['Acoustic grunge', 'Acoustic metal ballad', 'Alternative rock'];
+
 root.innerHTML = `
   <header id="opening" class="opening">
     <h1>Unplugged <em>After Midnight</em></h1>
-    <p>One microphone. One take.</p>
+    <p>Bring your own MP3 or WAV. Add timed lyrics with an LRC file.</p>
     <div class="opening-actions">
-      <button id="open-setlist" class="primary">Choose a song</button>
-      <button id="bring-track">Bring your own track</button>
+      <button id="bring-track" class="primary">Open backing track</button>
+
     </div>
   </header>
   <section id="performance" class="performance" aria-labelledby="track-title" hidden>
     <header class="performance-header">
-      <button id="change-song" class="metal-button">Setlist</button>
+      <button id="change-song" class="metal-button">Change track</button>
       <h2 id="track-title" tabindex="-1">No track loaded</h2>
       <button id="fullscreen" class="metal-button">Fullscreen</button>
     </header>
@@ -45,14 +43,7 @@ root.innerHTML = `
       <div class="console-controls">
         <button id="play" class="primary" disabled>Play</button>
         <button id="restart" class="metal-button" disabled>Restart</button>
-        <label class="switch guide"><input id="guide" type="checkbox" disabled> Vocal guide</label>
-        <label class="switch octave">Guide octave
-          <select id="guide-octave" disabled>
-            <option value="-1">Lower</option>
-            <option value="0" selected>Alto / mezzo</option>
-            <option value="1">Higher</option>
-          </select>
-        </label>
+
         <button id="mic" class="metal-button">Enable mic</button>
         <button id="record" class="metal-button" disabled><span class="dot" aria-hidden="true"></span><span id="record-label">Record take</span></button>
         <button id="last-take" class="metal-button" hidden>Last take</button>
@@ -83,14 +74,7 @@ root.innerHTML = `
       </div>
     </section>
   </section>
-  <dialog id="setlist" class="setlist-dialog" aria-labelledby="setlist-title">
-    <div class="setlist-paper">
-      <header><h2 id="setlist-title">Tonight’s setlist</h2><form method="dialog"><button class="close-button" aria-label="Close setlist">×</button></form></header>
-      <ol>
-        ${songs.map((song, i) => `<li><button type="button" class="song-choice" data-song="${i}" aria-pressed="false"><span class="song-number">0${i + 1}</span><span><strong>${song.title}</strong><small>${songStyles[i]} · ${song.bpm} BPM</small></span><span class="song-arrow" aria-hidden="true">↗</span></button></li>`).join('')}
-      </ol>
-    </div>
-  </dialog>
+
   <dialog id="review" class="review" aria-labelledby="review-title">
     <header class="review-heading"><div><p>Recorded after midnight</p><h2 id="review-title">Your Session</h2></div><form method="dialog"><button class="close-button" aria-label="Close session">×</button></form></header>
         <dl id="vocal-stats"></dl>
@@ -109,7 +93,7 @@ root.innerHTML = `
     <div class="review-actions">
       <a id="download" class="primary">Download recording</a>
       <button id="try-again" class="metal-button">Try again</button>
-      <button id="review-setlist" class="metal-button">Choose another song</button>
+      <button id="review-track" class="metal-button">Open another track</button>
     </div>
   </dialog>
 `;
@@ -121,9 +105,9 @@ const status = element('status');
 const download = element<HTMLAnchorElement>('download');
 const takePlayer = element<HTMLAudioElement>('take-player');
 const seek = input('seek');
-const setlist = element<HTMLDialogElement>('setlist');
+
 const review = element<HTMLDialogElement>('review');
-const songChoices = [...document.querySelectorAll<HTMLButtonElement>('.song-choice')];
+
 const stage = document.querySelector<HTMLElement>('.stage-backdrop')!;
 const meter = document.querySelector<HTMLElement>('.meter-track i')!;
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -135,8 +119,7 @@ const pitch = new PitchReader();
 const history: { time: number; midi?: number }[] = [];
 let lastPitch = 0;
 let lyrics: Lyric[] = [];
-let builtIn: number | null = null;
-let stockLyrics = false;
+
 let lastLyric = -2;
 let micPending = false;
 let loading = false;
@@ -168,7 +151,7 @@ function saveTake(blob: Blob) {
   const sameTrack = capture?.trackEpoch === loadEpoch;
   capture = undefined;
   button('last-take').hidden = false;
-  if (sameTrack && !setlist.open && !element('performance').hidden) openReview();
+  if (sameTrack && !element('performance').hidden) openReview();
   message('Take ready to review or download.');
 }
 
@@ -233,40 +216,25 @@ function timeLabel(seconds: number) {
   return `${Math.floor(rounded / 60)}:${String(rounded % 60).padStart(2, '0')}`;
 }
 
-let builtInCues: SongCue[] = [];
-let lastWord = -2;
-
 function showLyrics(time: number) {
   const index = lyricAt(lyrics, time + .025);
-  const cue = builtInCues[index];
-  const words = cue?.words;
-  const word = words?.findIndex(c => time + .025 >= c.start && time < c.end) ?? -1;
-  if (index === lastLyric && word === lastWord) return;
-  lastWord = word;
+  if (index === lastLyric) return;
+
   lastLyric = index;
   const text = lyrics[index]?.text;
-  const instrumental = cue?.kind === 'instrumental' || (lyrics.length > 0 && !text);
-  const countIn = cue?.kind === 'count';
+  const instrumental = (lyrics.length > 0 && !text);
+
   const current = element('current');
-  current.dataset.cue = instrumental ? 'instrumental' : cue?.kind ?? 'lyric';
-  const previous = builtInCues[index - 1];
-  element('previous').textContent = countIn || instrumental || (previous && !previous.words)
-    ? '' : lyrics[index - 1]?.text || '';
+  current.dataset.cue = instrumental ? 'instrumental' : 'lyric';
+  element('previous').textContent = instrumental ? '' : lyrics[index - 1]?.text || '';
+
   current.textContent = instrumental ? 'Instrumental' : text || (engine.duration ? 'Import LRC to display lyrics.' : 'Open an MP3 or WAV to begin.');
-  if (words && text) {
-    current.replaceChildren(...text.split(' ').flatMap((token, i) => {
-      const span = document.createElement('span');
-      span.textContent = token;
-      const completed = time >= (words[i]?.end ?? Infinity);
-      span.className = i === word ? 'word-active' : completed ? 'word-sung' : 'word-next';
-      return i ? [' ', span] : [span];
-    }));
-  }
-  element('upcoming').textContent = countIn ? '' : lyrics.slice(index + 1).find(line => line.text)?.text ?? '';
+  element('upcoming').textContent = lyrics.slice(index + 1).find(line => line.text)?.text ?? '';
+
 }
 
-function setLyrics(lines: Lyric[], label: string, cues: SongCue[] = []) {
-  builtInCues = cues;
+function setLyrics(lines: Lyric[], label: string) {
+
   lyrics = lines;
   element('lyrics-label').textContent = label || 'No lyric file loaded';
   lastLyric = -2;
@@ -276,10 +244,7 @@ function setLyrics(lines: Lyric[], label: string, cues: SongCue[] = []) {
 function showPosition(time: number) {
   element('elapsed').textContent = timeLabel(time);
   showLyrics(time);
-  const mood = builtIn === 1 && time >= barTime(songs[1]!, 32) && time < barTime(songs[1]!, 34)
-    ? 'rust-fade'
-    : builtIn === 2 && time >= barTime(songs[2]!, 27) && time < barTime(songs[2]!, 31) ? 'spoken' : '';
-  if (document.body.dataset.lighting !== mood) document.body.dataset.lighting = mood;
+
 }
 
 function refresh() {
@@ -293,12 +258,8 @@ function refresh() {
   seek.max = String(engine.duration);
   element('duration').textContent = timeLabel(engine.duration);
   button('record').classList.toggle('is-recording', engine.recording);
-  songChoices.forEach((choice, index) => {
-    choice.disabled = loading;
-    choice.setAttribute('aria-pressed', String(index === builtIn));
-  });
-  input('guide').disabled = loading || builtIn === null;
-  octaveSelect.disabled = loading || builtIn === null;
+  input('lyrics-file').disabled = loading;
+
   button('mic').disabled = micPending;
   button('mic').textContent = engine.microphone ? 'Disable mic' : 'Enable mic';
   element('mic-state').textContent = engine.microphone ? 'Mic active' : micPending ? 'Waiting for permission' : 'Mic off';
@@ -350,35 +311,6 @@ function drawPitch(now: number) {
   trace.setAttribute('d', path);
 }
 
-const octaveSelect = element<HTMLSelectElement>('guide-octave');
-let guideOctave: GuideOctave = 0;
-let cachedSong: { index: number; octave: GuideOctave; track: ReturnType<typeof renderSong> } | undefined;
-
-async function loadSong(index: number) {
-  const song = songs[index]!;
-  if (builtIn !== index) {
-    ++loadEpoch;
-    ++lyricEpoch;
-    if (cachedSong?.index !== index) {
-      cachedSong = { index, octave: guideOctave, track: renderSong(engine.context, song, guideOctave) };
-    } else if (cachedSong.octave !== guideOctave) {
-      const { backing } = cachedSong.track;
-      cachedSong.track.guide = renderVocalGuide(engine.context, song, backing.duration, guideOctave);
-      cachedSong.octave = guideOctave;
-    }
-    const { backing, guide } = cachedSong.track;
-    builtIn = index;
-    element('track-title').textContent = song.title;
-    setStageTrack(backing, index);
-    engine.setBacking(backing, guide);
-    const cues = songCues(song);
-    setLyrics(cues, `${song.bpm} BPM · Original lyrics`, cues);
-    stockLyrics = true;
-  }
-  await engine.play();
-  message(`${song.title} · ${song.bpm} BPM. Four beats before the instrumental intro.`);
-}
-
 function enterPerformance() {
   element('opening').hidden = true;
   element('performance').hidden = false;
@@ -393,20 +325,22 @@ function setStageTrack(buffer: AudioBuffer, song: number | null) {
 }
 
 function openReview() {
-  if (!review.open && !setlist.open) {
+  if (!review.open) {
     engine.pause();
     review.showModal();
   }
 }
 
-function openSetlist() {
+function chooseTrack() {
   if (review.open) review.close();
-  if (!setlist.open) setlist.showModal();
+  enterPerformance();
+  element<HTMLDetailsElement>('files').open = true;
+  input('audio-file').click();
+}
+for (const id of ['bring-track', 'change-song', 'review-track']) {
+  button(id).addEventListener('click', chooseTrack);
 }
 
-button('open-setlist').addEventListener('click', openSetlist);
-button('change-song').addEventListener('click', openSetlist);
-button('review-setlist').addEventListener('click', openSetlist);
 button('last-take').addEventListener('click', openReview);
 button('try-again').addEventListener('click', () => {
   review.close();
@@ -414,19 +348,6 @@ button('try-again').addEventListener('click', () => {
   void engine.seek(0).catch(() => message('Could not restart playback.'));
   button('play').focus();
 });
-button('bring-track').addEventListener('click', () => {
-  enterPerformance();
-  element<HTMLDetailsElement>('files').open = true;
-  input('audio-file').click();
-});
-for (const choice of songChoices) {
-  choice.addEventListener('click', () => {
-    setlist.close();
-    element<HTMLDetailsElement>('files').open = false;
-    enterPerformance();
-    void loadSong(Number(choice.dataset.song)).catch(() => message('The song could not start.'));
-  });
-}
 
 const fullscreen = button('fullscreen');
 fullscreen.hidden = !document.fullscreenEnabled;
@@ -448,23 +369,8 @@ for (const id of ['files', 'pitch-monitor']) {
   });
 }
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && !setlist.open && !review.open) {
+  if (event.key === 'Escape' && !review.open) {
     for (const id of ['files', 'pitch-monitor']) element<HTMLDetailsElement>(id).open = false;
-  }
-});
-input('guide').addEventListener('change', () => engine.setGuide(input('guide').checked));
-octaveSelect.addEventListener('change', () => {
-  const octave = Number(octaveSelect.value);
-  if (builtIn === null || !cachedSong || (octave !== -1 && octave !== 0 && octave !== 1)) return;
-  const song = songs[builtIn]!;
-  const guide = renderVocalGuide(engine.context, song, cachedSong.track.backing.duration, octave);
-  guideOctave = octave;
-  cachedSong.octave = octave;
-  cachedSong.track.guide = guide;
-  engine.replaceGuide(guide);
-  if (capture) {
-    capture.score = guideNotes(song, octave);
-    capture.last = undefined;
   }
 });
 
@@ -496,13 +402,14 @@ input('audio-file').addEventListener('change', async () => {
   try {
     const buffer = await engine.decode(file);
     if (request !== loadEpoch) return;
-    if (stockLyrics) setLyrics([], '');
-    stockLyrics = false;
-    builtIn = null;
+    const replacingTrack = engine.duration > 0;
+
     element('track-title').textContent = file.name.replace(/\.(mp3|wav)$/i, '');
     setStageTrack(buffer, null);
     engine.setBacking(buffer);
-    message('Backing track ready.');
+    if (replacingTrack) ++lyricEpoch;
+    setLyrics(replacingTrack ? [] : lyrics, replacingTrack ? '' : element('lyrics-label').textContent || '');
+    message('Backing track ready. Add an LRC file or press Play.');
   } catch {
     if (request === loadEpoch) message('Could not open this audio file. Try a valid MP3 or WAV.');
   } finally {
@@ -520,8 +427,9 @@ input('lyrics-file').addEventListener('change', async () => {
     if (request !== lyricEpoch) return;
     if (!lines.some(line => line.text)) throw new Error('Empty lyrics');
     setLyrics(lines, file.name);
-    stockLyrics = false;
+    element<HTMLDetailsElement>('files').open = false;
     message('Synced lyrics ready.');
+
   } catch {
     if (request === lyricEpoch) message('No timed lyrics found. Use an LRC file with lines such as [00:12.50] Your lyric.');
   }
@@ -550,7 +458,7 @@ button('record').addEventListener('click', async () => {
     takePlayer.pause();
     capture = {
       start: engine.context.currentTime,
-      score: builtIn === null ? undefined : guideNotes(songs[builtIn]!, guideOctave),
+
       frames: [], segment: 0, trackEpoch: loadEpoch,
     };
     await engine.startTake();
@@ -579,9 +487,7 @@ function updateStageLevel() {
   meter.style.transform = "scaleX(" + meterLevel.toFixed(3) + ")";
   if (!reducedMotion.matches) {
     stage.style.setProperty('--energy', meterLevel.toFixed(3));
-    const dim = document.body.dataset.lighting === 'rust-fade'
-      ? Math.min(1, (engine.position - barTime(songs[1]!, 32)) / 3.2) : 0;
-    stage.style.setProperty('--cue-dim', dim.toFixed(3));
+
   }
 }
 
