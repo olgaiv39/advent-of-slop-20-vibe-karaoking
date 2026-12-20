@@ -40,12 +40,20 @@ function tone(hz, seconds) {
     assert.equal(await page.locator('advent-badge').getAttribute('day'),'20');
     const play=page.locator('#play');
     const expectText=async (selector,value)=>page.waitForFunction(([s,v])=>document.querySelector(s).textContent===v,[selector,value]);
-    await page.locator('#demo').click();
-    await expectText('#play','Pause');
-    await expectText('#upcoming','Leave the hall light low');
-    await play.click();
-    await expectText('#play','Play');
-    if(!live)await page.screenshot({path:'public/preview.png'});
+    await page.addInitScript(()=>{
+      window.starts=[];
+      window.gains=[];
+      const start=AudioBufferSourceNode.prototype.start;
+      AudioBufferSourceNode.prototype.start=function(t,o){
+        window.starts.push([t,o,this.buffer.duration,this.buffer.numberOfChannels]);
+        return start.call(this,t,o);
+      };
+      const target=AudioParam.prototype.setTargetAtTime;
+      AudioParam.prototype.setTargetAtTime=function(v,...args){
+        window.gains.push(v);return target.call(this,v,...args);
+      };
+    });
+    await page.reload();
     async function seek(seconds) {
       await page.locator('#seek').evaluate((input,n)=>{
         input.value=String(n);
@@ -53,13 +61,39 @@ function tone(hz, seconds) {
         input.dispatchEvent(new Event('change',{bubbles:true}));
       },seconds);
     }
-    await seek(6);
-    await expectText('#current','Let the winter have the street');
-    await page.locator('#restart').click();
-    await expectText('#elapsed','0:00');
+    const songs=[
+      ['Last Light on the Landing','The hall light burns through the frosted glass'],
+      ['Rust and Silence','Under the bridge where the freight trains sleep'],
+      ['The Wrong Side of Sunday','Half a cup of coffee, quarter after four'],
+    ];
+    for(let i=0;i<songs.length;i++){
+      await page.locator('#song').selectOption(String(i));
+      await page.locator('#demo').click();
+      await expectText('#play','Pause');
+      await expectText('#track-title',songs[i][0]);
+      const duration=Number(await page.locator('#seek').getAttribute('max'));
+      assert.ok(duration>=90&&duration<=120);
+      await expectText('#current','1');
+      await page.locator('#guide').check();
+      await seek(11);
+      await expectText('#current',songs[i][1]);
+      const instruments=await page.evaluate(()=>window.starts.slice(-2));
+      assert.equal(instruments[0][0],instruments[1][0]);
+      assert.equal(instruments[0][1],instruments[1][1]);
+      assert.deepEqual(instruments.map(a=>a[3]),[1,2]);
+      await page.locator('#guide').uncheck();
+      assert.deepEqual(await page.evaluate(()=>window.gains.slice(-2)),[.54,0]);
+      await play.click();
+      await expectText('#play','Play');
+      if(!live&&i===0)await page.screenshot({path:'public/preview.png'});
+      await page.locator('#restart').click();
+      await expectText('#elapsed','0:00');
+      console.log('Verified',songs[i][0],duration.toFixed(1)+'s');
+    }
     await page.locator('#audio-file').setInputFiles(tmp+'/backing.mp3');
     await expectText('#track-title','backing');
     await expectText('#status','Backing track ready.');
+    assert.equal(await page.locator('#guide').isDisabled(),true);
     await page.locator('#audio-file').setInputFiles(tmp+'/backing.wav');
     await expectText('#status','Backing track ready.');
     await page.locator('#lyrics-file').setInputFiles({name:'fixture.lrc',mimeType:'text/plain',buffer:Buffer.from('[offset:+150]\n[00:00.40][00:03.40] First line\n[00:02.30] Second line')});

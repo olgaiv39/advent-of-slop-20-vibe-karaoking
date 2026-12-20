@@ -2,10 +2,10 @@
 
 A browser karaoke studio for Advent of AI Slop, Day 20. [Open the studio](https://olgaiv39.github.io/advent-of-slop-20-vibe-karaoking/).
 
-Play the original demo or open a local MP3/WAV and import an LRC file. Enable the microphone to see live pitch and record a mixed take. Use headphones during recording.
+Choose one of three original songs or open a local MP3/WAV and import an LRC file. Enable the microphone to see live pitch and record a mixed take. Use headphones during recording.
 
 Run `pnpm install --frozen-lockfile`, then `pnpm dev` or `pnpm build`. See [PHASE2.md](PHASE2.md) for the next iteration.
 
-The [Advent starter](https://github.com/QuesmaOrg/advent-of-slop-template) supplies the badge and publishing workflow. The demo guitar and lyrics are original and generated locally. No external sound or artwork is used.
+The [Advent starter](https://github.com/QuesmaOrg/advent-of-slop-template) supplies the badge and publishing workflow. The arrangements, vocal guides, and lyrics are original and rendered locally. No external sound or artwork is used.
 
 Built with OpenAI GPT-6 in Codex. Exact token usage was unavailable.
