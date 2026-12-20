@@ -121,7 +121,7 @@ function tone(hz, seconds) {
     await page.locator('#mic').click();
     await expectText('#mic-state','Mic active');
     await expectText('#note','E3');
-    assert.match(await page.locator('#frequency').textContent(),/165 Hz/);
+    await page.waitForFunction(()=>{const reading=document.querySelector('#frequency').textContent.match(/(\d+) Hz · (\d+)%/);return reading&&Math.abs(Number(reading[1])-164.81)<2&&Number(reading[2])>=90;});
     await page.waitForFunction(()=>document.querySelector('#trace').getAttribute('d').includes('L'));
     await page.locator('#record').click();
     await expectText('#record-label','End take');

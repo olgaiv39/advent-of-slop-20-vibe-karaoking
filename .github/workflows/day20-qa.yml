@@ -2,7 +2,7 @@ name: Verify take review on GitHub Pages
 on:
   push:
     branches: [day20-validation]
-    paths: [.github/workflows/day20-qa.yml]
+    paths: [.github/workflows/day20-qa.yml, qa/browser.cjs]
 permissions:
   contents: read
 jobs:
