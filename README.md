@@ -1,32 +1,11 @@
-# My Advent of AI Slop entry
+# Unplugged After Midnight
 
-A template for [Advent of AI Slop](https://advent-of-slop.quesma.com): one small web page a day, 1 to 24 December
-2026, built with any AI tool and published on your own GitHub Pages. One copy of this template per day.
+A browser karaoke studio for Advent of AI Slop, Day 20. [Open the studio](https://olgaiv39.github.io/advent-of-slop-20-vibe-karaoking/).
 
-1. **Use this template** (the green button above) to make your own copy. Owner: you. Visibility: public. Name: the
-   one shown behind the day's door, such as `advent-of-slop-01-living-fishtank`.
-2. Switch on publishing, as below.
-3. Tell your coding agent what you want to build, and give it the instructions shown next to the day's idea.
+Play the original demo or open a local MP3/WAV and import an LRC file. Enable the microphone to see live pitch and record a mixed take. Use headphones during recording.
 
-## Publishing
+Run `pnpm install --frozen-lockfile`, then `pnpm dev` or `pnpm build`. See [PHASE2.md](PHASE2.md) for the next iteration.
 
-Every push to `main` publishes the page at `https://<you>.github.io/<repository>/`. GitHub needs it switched on
-once per repository:
+The [Advent starter](https://github.com/QuesmaOrg/advent-of-slop-template) supplies the badge and publishing workflow. The demo guitar and lyrics are original and generated locally. No external sound or artwork is used.
 
-- **Settings > Pages > Source: GitHub Actions**
-- or, with the GitHub CLI: `gh api -X POST "repos/{owner}/{repo}/pages" -f build_type=workflow`
-
-If a "Publish" run failed before that, open it in the **Actions** tab and press **Re-run all jobs**.
-
-## More
-
-Step by step, from no GitHub account at all: [how to start](https://advent-of-slop.quesma.com/start/).
-
-It is Vite and TypeScript with pnpm, and a workflow that publishes every push to `main`. What you build is yours
-to choose. Details for you and your agent: [AGENTS.md](AGENTS.md).
-
-```sh
-pnpm install
-pnpm dev      # http://localhost:5173/
-pnpm build
-```
+Built with OpenAI GPT-6 in Codex. Exact token usage was unavailable.

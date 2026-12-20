@@ -1,0 +1,23 @@
+# Phase 2 handoff
+
+## Implemented
+
+- Local MP3/WAV playback with pause, restart, seeking, and monitor volume.
+- LRC import with offset and repeated timestamps, current and upcoming lines, and one original generated guitar demo.
+- Opt-in microphone with YIN pitch, note names and confidence, plus downloadable mixed takes.
+
+## Audio architecture
+
+`src/audio.ts` owns the Web Audio clock and the one-shot backing source. Backing audio goes to the speakers and a separate recording mix. The microphone goes only to the pitch analyser and recording mix. A soft limiter feeds a temporary MediaRecorder destination per take. The recorder chooses a format supported by the browser. `pitch.ts`, `lyrics.ts`, and `demo.ts` can work independently of the interface in `main.ts`.
+
+## Limitations
+
+- Audio decoding and recording formats depend on browser support. Takes are held in memory until downloaded. Microphone capture needs permission and HTTPS or localhost.
+- Pitch tracks a single clear voice from roughly 64 Hz to 1.05 kHz. Room noise, bleed, or multiple voices can reduce confidence. Lyrics use line timestamps. There is no reference-melody scoring.
+- Monitor volume controls speaker output. The backing track uses a fixed level in recordings.
+
+## Continue in Phase 2
+
+1. Run `pnpm install --frozen-lockfile` and `pnpm dev`. Use the demo, then test a local MP3, LRC, mic input and a saved take.
+2. Build the visual environment around the existing transport and analysis APIs. Keep microphone audio off the speaker path.
+3. Add original arrangements with timed LRC, test on mobile and across recording formats, then run `pnpm build` and update the preview.
