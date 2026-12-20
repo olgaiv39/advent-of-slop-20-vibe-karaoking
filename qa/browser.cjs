@@ -9,7 +9,8 @@ const url = live || 'http://127.0.0.1:4173/advent-of-slop-20-vibe-karaoking/';
 const tmp = process.env.RUNNER_TEMP || '/tmp';
 const errors = [];
 const titles = ['Last Light on the Landing', 'Rust and Silence', 'The Wrong Side of Sunday'];
-const verses = ['I still buy coffee for two', 'My father taught me how to stand', 'Wake up, dress up, sell another hour'];
+const verses = ['I still reach left to pass you things', 'I saw my name beneath the loan', 'I told my wife I wouldn’t stay'];
+const verseTimes = [16.8, 13.9, 13.3];
 
 function tone(hz, seconds) {
   const size = 48000 * seconds * 2, bytes = Buffer.alloc(44 + size);
@@ -87,7 +88,6 @@ async function soundFixture(decoded) {
     await page.locator(opening ? '#open-setlist' : '#change-song').click();
     await page.getByRole('heading', { name: 'Tonight’s setlist' }).waitFor();
     assert.equal(await page.locator('.song-choice').count(), 3);
-    if(opening && index === 0) await screenshot('qa-output/setlist.jpg');
     await page.locator('.song-choice').nth(index).click();
     await exact('#track-title', titles[index]);
     await exact('#play','Pause');
@@ -99,19 +99,18 @@ async function soundFixture(decoded) {
       input.dispatchEvent(new Event('change',{bubbles:true}));
     },seconds);
   }
-  async function screenshot(path) { if (!live) await page.screenshot({path}); }
 
   try {
-    await fs.mkdir('qa-output', { recursive: true });
     await open(1440,900);
-    await screenshot('qa-output/desktop.jpg');
-    await page.setViewportSize({width:1200,height:630});
-    await screenshot('public/preview.png');
-    await page.setViewportSize({width:1440,height:900});
+    if (process.env.CAPTURE_PREVIEW === '1') {
+      await page.setViewportSize({width:1200,height:630});
+      await page.screenshot({path:'public/preview.png'});
+      await page.setViewportSize({width:1440,height:900});
+    }
     for (let i = 0; i < 3; i++) {
       await choose(i);
       if (i===0) await exact('#current','1');
-      await seek([10,11,8][i]);
+      await seek(verseTimes[i]);
       await exact('#current', verses[i]);
       await page.locator('.word-active').waitFor();
       await page.locator('#play').click();
@@ -133,17 +132,16 @@ async function soundFixture(decoded) {
       await seek(3.9);
       await exact('#current', 'Instrumental');
       await exact('#previous', '');
-      await seek([10,11,8][i]);
+      await seek(verseTimes[i]);
       await exact('#current', verses[i]);
-      if (i===0) await screenshot('qa-output/performance.jpg');
       assert.ok(await page.evaluate(()=>window.maxSources<=2));
     }
-    await seek(75.45);
-    await exact('#current','Your life is important to us');
+    await seek(110.4);
+    await exact('#current','She asked how much');
     await page.waitForFunction(()=>document.querySelector('#current').dataset.cue==='spoken' && document.body.dataset.lighting==='spoken');
-    await seek(70.45);
-    await exact('#current','Please hold the line');
-    await seek(67.9);
+    await seek(105.3);
+    await exact('#current','I asked for more room');
+    await seek(115.6);
     await exact('#current','Instrumental');
     await exact('#previous','');
     await page.locator('#fullscreen').click();
@@ -152,9 +150,9 @@ async function soundFixture(decoded) {
     await page.waitForFunction(() => !document.fullscreenElement);
 
     await choose(0);
-    await seek(73.55);
+    await seek(108.3);
     await exact('#current','Instrumental');
-    await seek(9.55);
+    await seek(16.55);
     await page.locator('#mic').click();
     await exact('#mic-state','Mic active');
     await page.getByText('Pitch monitor',{exact:true}).click();
@@ -167,14 +165,13 @@ async function soundFixture(decoded) {
     await page.getByRole('heading',{name:'Your Session'}).waitFor();
     assert.match(await page.locator('#vocal-stats').textContent(), /Vocal range.*Pitch accuracy.*Performance duration/s);
     await page.locator('#take-timeline').waitFor();
-    await screenshot('qa-output/session.jpg');
     await closeReport();
 
     await page.locator('#audio-file').setInputFiles(tmp+'/concert-backing.mp3');
-    await exact('#status','Backing track ready.');
+    await exact('#status','Backing track ready. Add an LRC file or press Play.');
     assert.equal(await page.locator('#guide-octave').isDisabled(),true);
     await page.locator('#audio-file').setInputFiles(tmp+'/concert-backing.wav');
-    await exact('#status','Backing track ready.');
+    await exact('#status','Backing track ready. Add an LRC file or press Play.');
     await page.locator('#lyrics-file').setInputFiles({name:'fixture.lrc',mimeType:'text/plain',buffer:Buffer.from('[00:00.40] First line\n[00:02.30] Second line')});
     await exact('#lyrics-label','fixture.lrc');
     await seek(2.6);
@@ -203,25 +200,44 @@ async function soundFixture(decoded) {
     for (const [w,h] of [[1280,800],[768,1024],[390,844],[375,667],[844,390]]) {
       await open(w,h,w<900,w===390);
       if (w===390) {
-        await screenshot('qa-output/mobile.jpg');
         const picker = page.waitForEvent('filechooser');
         await page.locator('#bring-track').tap();
         await (await picker).setFiles(tmp+'/concert-backing.wav');
-        await exact('#status','Backing track ready.');
+        await exact('#status','Backing track ready. Add an LRC file or press Play.');
       }
       await choose(1);
       assert.equal(await page.locator('#files').evaluate(details=>details.open),false);
-      await seek(11);
+      await seek(verseTimes[1]);
       await exact('#current',verses[1]);
       await frame(true);
       if (w===390) {
         await page.locator('#mic').tap();
         await page.getByText('Microphone permission was denied.',{exact:false}).waitFor();
-        await screenshot('qa-output/mobile-performance.jpg');
       }
       await page.close();
       console.log('Layout verified:',w,h);
     }
+    const fullTracks = [];
+    for (let i = 0; i < titles.length; i++) {
+      await open(1280,800);
+      await choose(i);
+      if (i === 0) {
+        await seek(verseTimes[i]);
+        await exact('#current', verses[i]);
+        await page.locator('#restart').click();
+        await exact('#current','1');
+      }
+      const duration = Number(await page.locator('#seek').getAttribute('max'));
+      assert.ok(duration >= 150 && duration <= 210);
+      fullTracks.push({ page, duration, title: titles[i] });
+    }
+    await Promise.all(fullTracks.map(async ({ page: trackPage, duration, title }) => {
+      await trackPage.waitForFunction(() => document.querySelector('#play').textContent === 'Play'
+        && window.activeSources.size === 0, undefined, { timeout: 220_000 });
+      assert.equal(await trackPage.locator('#elapsed').textContent(), await trackPage.locator('#duration').textContent());
+      await trackPage.close();
+      console.log('Played to the natural end:', title, duration.toFixed(2) + 's');
+    }));
     assert.deepEqual(errors,[]);
     console.log('All songs, synchronized lyrics, seeks, guide, fullscreen, imports, microphone fallback, mixed take and analytics verified.');
   } finally { await browser.close(); }
