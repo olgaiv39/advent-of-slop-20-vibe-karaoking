@@ -1,6 +1,8 @@
 import './style.css';
 import { KaraokeAudio } from './audio';
-import { guideNotes, renderSong, songLyrics, songs, wordCues } from './demo';
+import { renderSong, songs } from './demo';
+import { barTime, guideNotes, songCues } from './songs/timing';
+import type { SongCue } from './songs/timing';
 import { lyricAt, parseLrc } from './lyrics';
 import type { Lyric } from './lyrics';
 import { noteName, PitchReader } from './pitch';
@@ -224,43 +226,40 @@ function timeLabel(seconds: number) {
   return `${Math.floor(rounded / 60)}:${String(rounded % 60).padStart(2, '0')}`;
 }
 
-let timings: ReturnType<typeof wordCues> = [];
+let builtInCues: SongCue[] = [];
 let lastWord = -2;
 
 function showLyrics(time: number) {
   const index = lyricAt(lyrics, time + .025);
-  // Four count-in beats and the instrumental intro precede the phrases.
-  const cues = timings[index - 5];
-  const word = cues?.findIndex(c => time + .025 >= c.start && time < c.end) ?? -1;
+  const cue = builtInCues[index];
+  const words = cue?.words;
+  const word = words?.findIndex(c => time + .025 >= c.start && time < c.end) ?? -1;
   if (index === lastLyric && word === lastWord) return;
   lastWord = word;
   lastLyric = index;
   const text = lyrics[index]?.text;
-  const countIn = timings.length > 0 && index >= 0 && index < 4;
-  const instrumental = lyrics.length > 0 && (!text || text === 'Instrumental intro');
+  const instrumental = cue?.kind === 'instrumental' || (lyrics.length > 0 && !text);
+  const countIn = cue?.kind === 'count';
   const current = element('current');
-  current.dataset.cue = countIn ? 'count' : instrumental ? 'instrumental' : 'lyric';
-  element('previous').textContent = !countIn && !instrumental && index > (timings.length ? 5 : 0)
-    ? lyrics[index - 1]?.text || '' : '';
+  current.dataset.cue = instrumental ? 'instrumental' : cue?.kind ?? 'lyric';
+  const previous = builtInCues[index - 1];
+  element('previous').textContent = countIn || instrumental || (previous && !previous.words)
+    ? '' : lyrics[index - 1]?.text || '';
   current.textContent = instrumental ? 'Instrumental' : text || (engine.duration ? 'Import LRC to display lyrics.' : 'Open an MP3 or WAV to begin.');
-  if (cues) {
-    const line = element('current');
-    const words = lyrics[index]!.text.split(' ');
-    const spans = words.flatMap((text, i) => {
+  if (words && text) {
+    current.replaceChildren(...text.split(' ').flatMap((token, i) => {
       const span = document.createElement('span');
-      span.textContent = text;
-      const completed = time >= (cues[i]?.end ?? Infinity);
+      span.textContent = token;
+      const completed = time >= (words[i]?.end ?? Infinity);
       span.className = i === word ? 'word-active' : completed ? 'word-sung' : 'word-next';
       return i ? [' ', span] : [span];
-    });
-    line.replaceChildren(...spans);
+    }));
   }
-  element('upcoming').textContent = countIn ? ''
-    : (lyrics[index + 1]?.text || '');
+  element('upcoming').textContent = countIn ? '' : lyrics.slice(index + 1).find(line => line.text)?.text ?? '';
 }
 
-function setLyrics(lines: Lyric[], label: string, cues: typeof timings = []) {
-  timings = cues;
+function setLyrics(lines: Lyric[], label: string, cues: SongCue[] = []) {
+  builtInCues = cues;
   lyrics = lines;
   element('lyrics-label').textContent = label || 'No lyric file loaded';
   lastLyric = -2;
@@ -270,6 +269,10 @@ function setLyrics(lines: Lyric[], label: string, cues: typeof timings = []) {
 function showPosition(time: number) {
   element('elapsed').textContent = timeLabel(time);
   showLyrics(time);
+  const mood = builtIn === 1 && time >= barTime(songs[1]!, 32) && time < barTime(songs[1]!, 34)
+    ? 'rust-fade'
+    : builtIn === 2 && time >= barTime(songs[2]!, 27) && time < barTime(songs[2]!, 31) ? 'spoken' : '';
+  if (document.body.dataset.lighting !== mood) document.body.dataset.lighting = mood;
 }
 
 function refresh() {
@@ -339,17 +342,21 @@ function drawPitch(now: number) {
   trace.setAttribute('d', path);
 }
 
+let cachedSong: { index: number; track: ReturnType<typeof renderSong> } | undefined;
+
 async function loadSong(index: number) {
   const song = songs[index]!;
   if (builtIn !== index) {
     ++loadEpoch;
     ++lyricEpoch;
-    const {backing,guide} = renderSong(engine.context, song);
+    if (cachedSong?.index !== index) cachedSong = { index, track: renderSong(engine.context, song) };
+    const { backing, guide } = cachedSong.track;
     builtIn = index;
     element('track-title').textContent = song.title;
     setStageTrack(backing, index);
     engine.setBacking(backing, guide);
-    setLyrics(parseLrc(songLyrics(song)), `${song.bpm} BPM · Original lyrics`, wordCues(song));
+    const cues = songCues(song);
+    setLyrics(cues, `${song.bpm} BPM · Original lyrics`, cues);
     stockLyrics = true;
   }
   await engine.play();
@@ -540,7 +547,12 @@ function updateStageLevel() {
   const normalized = Math.min(1, rms * 5);
   meterLevel += (normalized - meterLevel) * (normalized > meterLevel ? .24 : .13);
   meter.style.transform = "scaleX(" + meterLevel.toFixed(3) + ")";
-  if (!reducedMotion.matches) stage.style.setProperty('--energy', meterLevel.toFixed(3));
+  if (!reducedMotion.matches) {
+    stage.style.setProperty('--energy', meterLevel.toFixed(3));
+    const dim = document.body.dataset.lighting === 'rust-fade'
+      ? Math.min(1, (engine.position - barTime(songs[1]!, 32)) / 3.2) : 0;
+    stage.style.setProperty('--cue-dim', dim.toFixed(3));
+  }
 }
 
 document.addEventListener('visibilitychange', () => {
