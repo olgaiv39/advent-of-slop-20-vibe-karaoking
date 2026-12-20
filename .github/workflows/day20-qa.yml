@@ -1,14 +1,17 @@
-name: Verify the karaoke audio engine
+name: Verify karaoke on GitHub Pages
 on:
   push:
     branches: [day20-validation]
+    paths: [.github/workflows/day20-qa.yml]
 permissions:
-  contents: write
+  contents: read
 jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     env:
+      KARAOKE_URL: https://olgaiv39.github.io/advent-of-slop-20-vibe-karaoking/
+      RELEASE: 1f4d415868fb7c0833d007b356ede9db4ae70353
       VITE_SITE_URL: https://olgaiv39.github.io/advent-of-slop-20-vibe-karaoking
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -27,20 +30,14 @@ jobs:
           if [ -z "$CHROME_BIN" ]; then
             "$RUNNER_TEMP/qa/node_modules/.bin/playwright" install --with-deps chromium
           fi
-          mkdir -p "$RUNNER_TEMP/www/advent-of-slop-20-vibe-karaoking"
-          cp -a dist/. "$RUNNER_TEMP/www/advent-of-slop-20-vibe-karaoking/"
-          python3 -m http.server 4173 --bind 127.0.0.1 --directory "$RUNNER_TEMP/www" > "$RUNNER_TEMP/http.log" 2>&1 &
-          trap 'kill "$!" 2>/dev/null || true' EXIT
-          for i in {1..15}; do
-            curl -fsS http://127.0.0.1:4173/advent-of-slop-20-vibe-karaoking/ >/dev/null && break
-            sleep 1
+          for i in {1..30}; do
+            if curl -fsS "$KARAOKE_URL?check=$RELEASE-$i" -o "$RUNNER_TEMP/live" && cmp -s dist/index.html "$RUNNER_TEMP/live"; then break; fi
+            sleep 5
           done
+          cmp dist/index.html "$RUNNER_TEMP/live"
+          for file in dist/assets/* dist/preview.png; do
+            curl -fsS "$KARAOKE_URL${file#dist/}?check=$RELEASE" -o "$RUNNER_TEMP/live"
+            cmp "$file" "$RUNNER_TEMP/live"
+          done
+          echo "Public HTML, compiled assets and preview match $RELEASE"
           node qa/browser.cjs
-      - name: Save finished screenshot
-        if: ${{ !env.KARAOKE_URL }}
-        run: |
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add public/preview.png
-          git commit -m 'Capture the Phase 1 karaoke studio'
-          git push origin HEAD:day20-validation
