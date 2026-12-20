@@ -1,8 +1,8 @@
-name: Verify karaoke on GitHub Pages
+name: Verify take review on GitHub Pages
 on:
   push:
     branches: [day20-validation]
-    paths: [.github/workflows/day20-qa.yml]
+    paths: [.github/workflows/day20-qa.yml, qa/browser.cjs]
 permissions:
   contents: read
 jobs:
@@ -11,7 +11,7 @@ jobs:
     timeout-minutes: 8
     env:
       KARAOKE_URL: https://olgaiv39.github.io/advent-of-slop-20-vibe-karaoking/
-      RELEASE: 1f4d415868fb7c0833d007b356ede9db4ae70353
+      RELEASE: cbab2be2967322f91bc1c5792ac0875576871e34
       VITE_SITE_URL: https://olgaiv39.github.io/advent-of-slop-20-vibe-karaoking
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -21,6 +21,7 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: pnpm test
       - run: pnpm build
       - name: Test browser capture and playback
         run: |
@@ -39,5 +40,4 @@ jobs:
             curl -fsS "$KARAOKE_URL${file#dist/}?check=$RELEASE" -o "$RUNNER_TEMP/live"
             cmp "$file" "$RUNNER_TEMP/live"
           done
-          echo "Public HTML, compiled assets and preview match $RELEASE"
           node qa/browser.cjs

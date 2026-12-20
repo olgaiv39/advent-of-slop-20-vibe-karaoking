@@ -40,12 +40,20 @@ function tone(hz, seconds) {
     assert.equal(await page.locator('advent-badge').getAttribute('day'),'20');
     const play=page.locator('#play');
     const expectText=async (selector,value)=>page.waitForFunction(([s,v])=>document.querySelector(s).textContent===v,[selector,value]);
-    await page.locator('#demo').click();
-    await expectText('#play','Pause');
-    await expectText('#upcoming','Leave the hall light low');
-    await play.click();
-    await expectText('#play','Play');
-    if(!live)await page.screenshot({path:'public/preview.png'});
+    await page.addInitScript(()=>{
+      window.starts=[];
+      window.gains=[];
+      const start=AudioBufferSourceNode.prototype.start;
+      AudioBufferSourceNode.prototype.start=function(t,o){
+        window.starts.push([t,o,this.buffer.duration,this.buffer.numberOfChannels]);
+        return start.call(this,t,o);
+      };
+      const target=AudioParam.prototype.setTargetAtTime;
+      AudioParam.prototype.setTargetAtTime=function(v,...args){
+        window.gains.push(v);return target.call(this,v,...args);
+      };
+    });
+    await page.reload();
     async function seek(seconds) {
       await page.locator('#seek').evaluate((input,n)=>{
         input.value=String(n);
@@ -53,13 +61,54 @@ function tone(hz, seconds) {
         input.dispatchEvent(new Event('change',{bubbles:true}));
       },seconds);
     }
-    await seek(6);
-    await expectText('#current','Let the winter have the street');
-    await page.locator('#restart').click();
-    await expectText('#elapsed','0:00');
+    const songs=[
+      ['Last Light on the Landing','The hall light burns through the frosted glass'],
+      ['Rust and Silence','Under the bridge where the freight trains sleep'],
+      ['The Wrong Side of Sunday','Half a cup of coffee, quarter after four'],
+    ];
+    for(let i=0;i<songs.length;i++){
+      await page.locator('#song').selectOption(String(i));
+      await page.locator('#demo').click();
+      await expectText('#play','Pause');
+      await expectText('#track-title',songs[i][0]);
+      const duration=Number(await page.locator('#seek').getAttribute('max'));
+      assert.ok(duration>=90&&duration<=120);
+      await expectText('#current','1');
+      await page.locator('#guide').check();
+      await seek(11);
+      await expectText('#current',songs[i][1]);
+      const instruments=await page.evaluate(()=>window.starts.slice(-2));
+      assert.equal(instruments[0][0],instruments[1][0]);
+      assert.equal(instruments[0][1],instruments[1][1]);
+      assert.deepEqual(instruments.map(a=>a[3]),[1,2]);
+      await page.locator('#guide').uncheck();
+      assert.deepEqual(await page.evaluate(()=>window.gains.slice(-2)),[.54,0]);
+      await play.click();
+      await expectText('#play','Play');
+      await page.locator('#restart').click();
+      await expectText('#elapsed','0:00');
+      console.log('Verified',songs[i][0],duration.toFixed(1)+'s');
+    }
+    await page.locator('#song').selectOption('0');
+    await seek(9.55);
+    await page.locator('#mic').click();
+    await expectText('#mic-state','Mic active');
+    await page.locator('#record').click();
+    await expectText('#record-label','End take');
+    await page.waitForTimeout(1450);
+    await page.locator('#record').click();
+    await page.locator('#review').waitFor();
+    assert.match(await page.locator('#vocal-stats').textContent(),/E3 – E3.*Pitch accuracy.*% within 50 cents/);
+    const ref=await page.locator('#reference-path').getAttribute('d');
+    assert.ok(ref.includes('L'));
+    await page.locator('#play').click();
+    if(!live){await page.evaluate(()=>scrollTo(0,98));await page.screenshot({path:'public/preview.png'});}
+    await page.locator('#mic').click();
+    await expectText('#mic-state','Mic off');
     await page.locator('#audio-file').setInputFiles(tmp+'/backing.mp3');
     await expectText('#track-title','backing');
     await expectText('#status','Backing track ready.');
+    assert.equal(await page.locator('#guide').isDisabled(),true);
     await page.locator('#audio-file').setInputFiles(tmp+'/backing.wav');
     await expectText('#status','Backing track ready.');
     await page.locator('#lyrics-file').setInputFiles({name:'fixture.lrc',mimeType:'text/plain',buffer:Buffer.from('[offset:+150]\n[00:00.40][00:03.40] First line\n[00:02.30] Second line')});
@@ -72,13 +121,19 @@ function tone(hz, seconds) {
     await page.locator('#mic').click();
     await expectText('#mic-state','Mic active');
     await expectText('#note','E3');
-    assert.match(await page.locator('#frequency').textContent(),/165 Hz/);
+    await page.waitForFunction(()=>{const reading=document.querySelector('#frequency').textContent.match(/(\d+) Hz · (\d+)%/);return reading&&Math.abs(Number(reading[1])-164.81)<2&&Number(reading[2])>=90;});
     await page.waitForFunction(()=>document.querySelector('#trace').getAttribute('d').includes('L'));
     await page.locator('#record').click();
     await expectText('#record-label','End take');
     await page.waitForTimeout(1700);
     await page.locator('#record').click();
     const link=page.getByRole('link',{name:'Download last take'});
+    await expectText('#status','Take ready to review or download.');
+    await page.waitForFunction(()=>!document.querySelector('#vocal-stats').textContent.includes('Pitch accuracy'));
+    assert.match(await page.locator('#vocal-stats').textContent(),/E3 – E3.*cents variation/);
+    await page.locator('#take-player').evaluate(audio=>audio.play());
+    await page.waitForFunction(()=>document.querySelector('#take-player').currentTime>.1);
+    await page.locator('#take-player').evaluate(audio=>audio.pause());
     await link.waitFor();
     const pending=page.waitForEvent('download');
     await link.click();
