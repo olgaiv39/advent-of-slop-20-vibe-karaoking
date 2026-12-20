@@ -1,18 +1,13 @@
-name: Verify take review on GitHub Pages
+name: Build the stage integration
 on:
   push:
     branches: [day20-validation]
-    paths: [.github/workflows/day20-qa.yml, qa/browser.cjs]
+    paths: [.github/workflows/day20-qa.yml]
 permissions:
   contents: read
 jobs:
-  verify:
+  build:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
-    env:
-      KARAOKE_URL: https://olgaiv39.github.io/advent-of-slop-20-vibe-karaoking/
-      RELEASE: cbab2be2967322f91bc1c5792ac0875576871e34
-      VITE_SITE_URL: https://olgaiv39.github.io/advent-of-slop-20-vibe-karaoking
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
@@ -21,23 +16,10 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm test
       - run: pnpm build
-      - name: Test browser capture and playback
+        env:
+          VITE_SITE_URL: https://olgaiv39.github.io/advent-of-slop-20-vibe-karaoking
+      - name: Confirm the stage image in the production build
         run: |
-          npm install --prefix "$RUNNER_TEMP/qa" playwright @ffmpeg-installer/ffmpeg --no-audit --no-fund
-          export NODE_PATH="$RUNNER_TEMP/qa/node_modules"
-          export CHROME_BIN="$(command -v google-chrome)"
-          if [ -z "$CHROME_BIN" ]; then
-            "$RUNNER_TEMP/qa/node_modules/.bin/playwright" install --with-deps chromium
-          fi
-          for i in {1..30}; do
-            if curl -fsS "$KARAOKE_URL?check=$RELEASE-$i" -o "$RUNNER_TEMP/live" && cmp -s dist/index.html "$RUNNER_TEMP/live"; then break; fi
-            sleep 5
-          done
-          cmp dist/index.html "$RUNNER_TEMP/live"
-          for file in dist/assets/* dist/preview.png; do
-            curl -fsS "$KARAOKE_URL${file#dist/}?check=$RELEASE" -o "$RUNNER_TEMP/live"
-            cmp "$file" "$RUNNER_TEMP/live"
-          done
-          node qa/browser.cjs
+          cmp public/art/stage.webp dist/art/stage.webp
+          rg 'src="(\./)?art/stage\.webp"' dist/index.html

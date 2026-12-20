@@ -34,6 +34,16 @@ export function guideNotes(song: Song): ReferenceNote[] {
   });
 }
 
+export function wordCues(song: Song) {
+  const notes = guideNotes(song);
+  let cursor = 0;
+  return song.phrases.map(([,,, counts]) => Array.from(counts, count => {
+    const start = notes[cursor]!.start;
+    cursor += Number(count);
+    return {start, end: notes[cursor - 1]!.end};
+  }));
+}
+
 export function songLyrics(song: Song) {
   const cue = (beat: number, text: string) => {
     const ms = Math.round(beat * 60000 / song.bpm);
@@ -156,6 +166,18 @@ export function renderSong(ctx: BaseAudioContext, song: Song) {
       tap(at,level*.23,'kick');
       tap(at+beat*(alt?1.5:2),level*.13,'brush');
       if(chorus){tap(at+beat*(alt?3:2.5),level*.19,'kick');tap(at+beat*3.5,level*.16,'brush');}
+    }
+  }
+  // Brief band cut before both Sunday choruses, leaving the guide intact.
+  if (song.feel === 'alternative') {
+    for (const [bar, line] of song.phrases) {
+      if (line !== 'Congratulations!') continue;
+      const end = Math.round((bar * 4 + 4) * beat * rate);
+      for (let i = end - Math.round(beat * rate); i < end; i++) {
+        const gain = Math.max(0, 1 - (i - end + Math.round(beat * rate)) / 500);
+        left[i]! *= gain;
+        right[i]! *= gain;
+      }
     }
   }
   for (const note of guideNotes(song)) {

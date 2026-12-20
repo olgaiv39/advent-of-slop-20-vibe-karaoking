@@ -1,6 +1,6 @@
 import './style.css';
 import { KaraokeAudio } from './audio';
-import { guideNotes, renderSong, songLyrics, songs } from './demo';
+import { guideNotes, renderSong, songLyrics, songs, wordCues } from './demo';
 import { lyricAt, parseLrc } from './lyrics';
 import type { Lyric } from './lyrics';
 import { noteName, PitchReader } from './pitch';
@@ -187,16 +187,33 @@ function timeLabel(seconds: number) {
   return `${Math.floor(rounded / 60)}:${String(rounded % 60).padStart(2, '0')}`;
 }
 
+let timings: ReturnType<typeof wordCues> = [];
+let lastWord = -2;
+
 function showLyrics(time: number) {
   const index = lyricAt(lyrics, time + .025);
-  if (index === lastLyric) return;
+  // Four count-in beats and the instrumental intro precede the phrases.
+  const cues = timings[index - 5];
+  const word = cues?.findIndex(c => time + .025 >= c.start && time < c.end) ?? -1;
+  if (index === lastLyric && word === lastWord) return;
+  lastWord = word;
   lastLyric = index;
   element('previous').textContent = lyrics[index - 1]?.text || '';
   element('current').textContent = lyrics[index]?.text || (lyrics.length ? '♪' : 'The lyrics will appear here.');
+  if (cues && word >= 0) {
+    const line = element('current');
+    const words = lyrics[index]!.text.split(' ');
+    const active = document.createElement('span');
+    active.textContent = words[word]!;
+    active.style.cssText = 'color:#ffd185;text-decoration:underline;text-underline-offset:.14em';
+    line.replaceChildren(words.slice(0, word).map(w => w + ' ').join(''), active,
+      words.slice(word + 1).map(w => ' ' + w).join(''));
+  }
   element('upcoming').textContent = lyrics[index + 1]?.text || '';
 }
 
-function setLyrics(lines: Lyric[], label: string) {
+function setLyrics(lines: Lyric[], label: string, cues: typeof timings = []) {
+  timings = cues;
   lyrics = lines;
   element('lyrics-label').textContent = label || 'No lyric file loaded';
   lastLyric = -2;
@@ -282,7 +299,7 @@ async function loadSong(autoplay: boolean) {
     builtIn = index;
     element('track-title').textContent = song.title;
     engine.setBacking(backing, guide);
-    setLyrics(parseLrc(songLyrics(song)), `${song.bpm} BPM · Original lyrics`);
+    setLyrics(parseLrc(songLyrics(song)), `${song.bpm} BPM · Original lyrics`, wordCues(song));
     stockLyrics = true;
   }
   if (autoplay) await engine.play();
