@@ -1,9 +1,11 @@
 import './style.css';
 import { KaraokeAudio } from './audio';
-import { renderSong, songLyrics, songs } from './demo';
+import { guideNotes, renderSong, songLyrics, songs } from './demo';
 import { lyricAt, parseLrc } from './lyrics';
 import type { Lyric } from './lyrics';
-import { PitchReader } from './pitch';
+import { noteName, PitchReader } from './pitch';
+import { analyse, referenceAt } from './analytics';
+import type { PitchFrame, ReferenceNote } from './analytics';
 
 const root = document.querySelector<HTMLElement>('#app')!;
 root.innerHTML = `
@@ -59,7 +61,21 @@ root.innerHTML = `
         <button id="mic">Enable mic</button>
         <button id="record" disabled><span class="dot" aria-hidden="true"></span><span id="record-label">Record take</span></button>
       </div>
-      <a id="download" class="download" hidden>Download last take</a>
+      <section id="review" class="review" aria-labelledby="review-title" hidden>
+        <h3 id="review-title">Last take</h3>
+        <audio id="take-player" controls preload="metadata" aria-label="Recorded performance"></audio>
+        <a id="download" class="download">Download last take</a>
+        <dl id="vocal-stats"></dl>
+        <figure id="take-timeline" hidden>
+          <figcaption id="take-legend"></figcaption>
+          <svg viewBox="0 0 360 96" role="img" aria-label="Pitch over time in the recorded take">
+            <path class="grid" d="M2 12H358M2 44H358M2 76H358"/>
+            <path id="reference-path"/><path id="detected-path"/>
+          </svg>
+          <span id="timeline-end"></span>
+        </figure>
+        <small id="score-note"></small>
+      </section>
       <p class="tip">Use headphones to keep the backing track out of the microphone.</p>
     </section>
   </div>
@@ -71,6 +87,7 @@ const button = (id: string) => element<HTMLButtonElement>(id);
 const input = (id: string) => element<HTMLInputElement>(id);
 const status = element('status');
 const download = element<HTMLAnchorElement>('download');
+const takePlayer = element<HTMLAudioElement>('take-player');
 const seek = input('seek');
 const selector = element<HTMLSelectElement>('song');
 const trace = document.getElementById('trace')!;
@@ -87,6 +104,13 @@ let scrubbing = false;
 let loadEpoch = 0;
 let lyricEpoch = 0;
 let url = '';
+let capture: {
+  start: number;
+  score?: ReferenceNote[];
+  frames: PitchFrame[];
+  segment: number;
+  last?: { time: number; position: number };
+} | undefined;
 
 const message = (text: string) => { status.textContent = text; };
 const engine = new KaraokeAudio(refresh, saveTake, message);
@@ -95,11 +119,68 @@ function saveTake(blob: Blob) {
   if (url) URL.revokeObjectURL(url);
   url = URL.createObjectURL(blob);
   const extension = blob.type.includes('mp4') ? 'm4a' : blob.type.includes('ogg') ? 'ogg' : 'webm';
+  takePlayer.pause();
+  takePlayer.src = url;
   download.href = url;
   download.download = `midnight-take.${extension}`;
-  download.hidden = false;
-  message('Take ready to download.');
+  showReview(capture?.frames ?? [], !!capture?.score, capture ? engine.context.currentTime - capture.start : 0);
+  capture = undefined;
+  element('review').hidden = false;
+  message('Take ready to review or download.');
 }
+
+function showReview(frames: PitchFrame[], hasReference: boolean, duration: number) {
+  const result = analyse(frames, hasReference);
+  const stats = element('vocal-stats');
+  stats.replaceChildren();
+  function add(label: string, value: string) {
+    const term = document.createElement('dt'), definition = document.createElement('dd');
+    term.textContent = label;
+    definition.textContent = value;
+    stats.append(term, definition);
+  }
+  add('Vocal range', result.range ? result.range.map(noteName).join(' – ') : 'Too little clear pitch');
+  if (hasReference) add('Pitch accuracy', result.accuracy === undefined ? 'No matched vocal samples' : `${Math.round(result.accuracy)}% within 50 cents`);
+  add('Pitch stability', result.stability === undefined ? 'No sustained notes measured' : `${Math.round(result.stability)} cents variation`);
+  element('score-note').textContent = hasReference
+    ? 'Accuracy uses clear voiced samples during guide notes and allows octave shifts. Stability measures variation within sustained notes.'
+    : 'This track has no reference melody. Stability uses continuous, steady-pitch passages.';
+  const graph = element('take-timeline');
+  graph.hidden = true;
+  let low = Infinity, high = -Infinity;
+  for (const point of result.timeline) {
+    for (const value of [point.detected, point.reference?.midi]) {
+      if (value !== undefined) { low = Math.min(low, value); high = Math.max(high, value); }
+    }
+  }
+  if (!Number.isFinite(low)) return;
+  const span = Math.max(4, high - low + 2), bottom = (high + low - span) / 2;
+  const end = Math.max(.1, duration, result.timeline.at(-1)?.time ?? 0);
+  for (const type of ['detected', 'reference'] as const) {
+    let path = '', lastTime = -1, segment = -1, previousNote: number | undefined;
+    for (const point of result.timeline) {
+      const value = type === 'reference' ? point.reference?.midi : point.detected;
+      if (value === undefined) { lastTime = -1; continue; }
+      const x = 2 + point.time / end * 354, y = 76 - (value - bottom) / span * 64;
+      const connected = lastTime >= 0 && point.time - lastTime <= .24 && point.segment === segment
+        && (type !== 'reference' || point.reference?.start === previousNote);
+      path += `${connected ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`;
+      if (!connected) path += 'h.1';
+      lastTime = point.time;
+      segment = point.segment;
+      previousNote = point.reference?.start;
+    }
+    document.getElementById(`${type}-path`)!.setAttribute('d', path);
+  }
+  element('take-legend').textContent = hasReference ? 'Gold · Your pitch / Dashed · Reference pitch' : 'Gold · Your pitch';
+  element('timeline-end').textContent = `0:00 – ${timeLabel(end)}`;
+  graph.hidden = false;
+}
+
+takePlayer.addEventListener('play', () => {
+  if (engine.recording) takePlayer.pause();
+  else engine.pause();
+});
 
 function timeLabel(seconds: number) {
   const rounded = Math.floor(seconds);
@@ -129,6 +210,8 @@ function showPosition(time: number) {
 
 function refresh() {
   const hasTrack = !!engine.duration;
+  if (engine.playing) takePlayer.pause();
+  if (capture && !engine.playing) capture.last = undefined;
   button('play').disabled = loading || !hasTrack;
   button('play').textContent = engine.playing ? 'Pause' : 'Play';
   button('restart').disabled = loading || !hasTrack;
@@ -159,6 +242,18 @@ function drawPitch(now: number) {
   if (!analyser || now - lastPitch < 75) return;
   lastPitch = now;
   const reading = pitch.read(analyser);
+  if (capture && engine.recording && engine.playing) {
+    const centreDelay = analyser.fftSize / (2 * analyser.context.sampleRate);
+    const time = Math.max(0, analyser.context.currentTime - capture.start - centreDelay);
+    const position = Math.max(0, engine.position - centreDelay);
+    const last = capture.last;
+    if (!last || Math.abs((position - last.position) - (time - last.time)) > .18) capture.segment++;
+    capture.last = { time, position };
+    capture.frames.push({
+      time, segment: capture.segment, midi: reading?.midi, confidence: reading?.confidence,
+      reference: capture.score && referenceAt(capture.score, position),
+    });
+  }
   history.push({ time: now, midi: reading?.midi });
   while (history[0] && now - history[0].time > 8000) history.shift();
   element('note').textContent = reading?.name ?? '—';
@@ -276,6 +371,12 @@ button('mic').addEventListener('click', async () => {
 button('record').addEventListener('click', async () => {
   if (engine.recording) { engine.finishTake(); return; }
   try {
+    takePlayer.pause();
+    capture = {
+      start: engine.context.currentTime,
+      score: builtIn === null ? undefined : guideNotes(songs[builtIn]!),
+      frames: [], segment: 0,
+    };
     await engine.startTake();
     if (engine.recording) message('Recording the microphone and backing track.');
   } catch (error) {
@@ -296,8 +397,8 @@ function frame(now: number) {
       seek.value = String(engine.position);
       showPosition(engine.position);
     }
-    drawPitch(now);
   }
+  drawPitch(now);
   requestAnimationFrame(frame);
 }
 

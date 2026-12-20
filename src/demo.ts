@@ -2,6 +2,7 @@ import { landing } from './songs/landing';
 import { rust } from './songs/rust';
 import { sunday } from './songs/sunday';
 import type { Song } from './songs/score';
+import type { ReferenceNote } from './analytics';
 
 export const songs = [landing, rust, sunday];
 const voicings: Record<string, number[]> = {
@@ -17,6 +18,20 @@ const hz = (midi: number) => 440 * 2 ** ((midi - 69) / 12);
 function midi(note: string) {
   return 12 * (Number(note.at(-1)) + 1) + ({C:0,D:2,E:4,F:5,G:7,A:9,B:11}[note[0]!] ?? 0)
     + (note[1] === '#' ? 1 : note[1] === 'b' ? -1 : 0);
+}
+
+export function guideNotes(song: Song): ReferenceNote[] {
+  const beat = 60 / song.bpm;
+  return song.phrases.flatMap(([bar,,phrase]) => {
+    let position = bar * 4 + 4;
+    return phrase.split(' ').map(entry => {
+      const [note, value] = entry.split(':') as [string, string];
+      const duration = Number(value);
+      const event = { start: position * beat, end: (position + duration * .84) * beat, midi: midi(note) };
+      position += duration;
+      return event;
+    });
+  });
 }
 
 export function songLyrics(song: Song) {
@@ -143,14 +158,8 @@ export function renderSong(ctx: BaseAudioContext, song: Song) {
       if(chorus){tap(at+beat*(alt?3:2.5),level*.19,'kick');tap(at+beat*3.5,level*.16,'brush');}
     }
   }
-  for(const [bar,,phrase] of song.phrases){
-    let position = bar*4+4;
-    for(const entry of phrase.split(' ')){
-      const [note, value] = entry.split(':') as [string,string];
-      const duration=Number(value);
-      voice(midi(note),position*beat,.22,0,duration*beat*.84,'guide');
-      position+=duration;
-    }
+  for (const note of guideNotes(song)) {
+    voice(note.midi, note.start, .22, 0, note.end - note.start, 'guide');
   }
   const short=Math.round(rate*.039), long=Math.round(rate*.074);
   let peak=0;
