@@ -2,6 +2,8 @@
 
 ## Implemented
 
+- Revised all 46 phrases. Word highlighting follows the same guide notes as pitch scoring. Imported LRC stays line-based.
+
 - Local MP3/WAV playback with pause, restart, seeking, and monitor volume.
 - LRC import with offset and repeated timestamps, current and upcoming lines, and three original arrangements with timed English lyrics, four-beat count-ins, and a switchable vocal guide.
 - Opt-in microphone with YIN pitch, note names and confidence, plus mixed take playback and download. A take review shows measured range, sustained pitch stability, and a pitch timeline. Built-in songs also report octave-tolerant accuracy against their guide notes.
@@ -13,7 +15,7 @@
 ## Limitations
 
 - Audio decoding and recording formats depend on browser support. Takes are held in memory until downloaded. Microphone capture needs permission and HTTPS or localhost.
-- Pitch tracks a single clear voice from roughly 64 Hz to 1.05 kHz. Room noise, bleed, or multiple voices can reduce confidence. Lyrics use line timestamps. Accuracy counts clear samples within 50 cents of a sounding guide note after octave normalization. Silence, low-confidence samples, paused playback, and guide rests are excluded. Stability is within-note pitch variation in cents. Imported songs have no reference score.
+- Pitch tracks a single clear voice from roughly 64 Hz to 1.05 kHz. Room noise, bleed, or multiple voices can reduce confidence. Imported lyrics use line timestamps. Accuracy counts clear samples within 50 cents of a sounding guide note after octave normalization. Silence, low-confidence samples, paused playback, and guide rests are excluded. Stability is within-note pitch variation in cents. Imported songs have no reference score.
 - Monitor volume controls speaker output. The backing track uses a fixed level in recordings.
 
 ## Continue in Phase 2
