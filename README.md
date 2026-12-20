@@ -2,6 +2,8 @@
 
 One microphone. One take. Open a local MP3 or WAV backing track, add a timed LRC file and sing along. [Open the studio](https://olgaiv39.github.io/advent-of-slop-20-vibe-karaoking/) · [Day 20 — Vibe karaoking](https://advent-of-slop.quesma.com/day/20/)
 
+Use Lyrics beside a song to read it before playback. During playback, Lyrics follows the current line. The first line and a countdown appear during the intro.
+
 The optional **Acoustic setlist** opens three original songs on the same stage. The songbook contains the complete lyrics, keys, tempos and vocal ranges. [Read the songbook](SONGBOOK.md).
 
 ## Audio and privacy

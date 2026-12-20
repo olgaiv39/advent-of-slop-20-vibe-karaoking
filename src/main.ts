@@ -58,6 +58,7 @@ root.innerHTML = `
         <button id="last-take" class="metal-button" hidden>Last take</button>
       </div>
       <div class="console-extras">
+        <button id="full-text" class="console-link" hidden>Lyrics</button>
         <button id="change-song" type="button" class="console-link">Acoustic setlist</button>
         <details id="files">
           <summary>Import files</summary>
@@ -84,11 +85,17 @@ root.innerHTML = `
       </div>
     </section>
   </section>
+  <dialog id="songbook" class="setlist-dialog" aria-labelledby="book-title">
+    <div class="setlist-paper">
+      <header><h2 id="book-title"></h2><form method="dialog"><button class="close-button" aria-label="Close lyrics">×</button></form></header>
+      <div id="book-lines" tabindex="0"></div>
+    </div>
+  </dialog>
   <dialog id="setlist" class="setlist-dialog" aria-labelledby="setlist-title">
     <div class="setlist-paper">
       <header><h2 id="setlist-title">Tonight’s setlist</h2><form method="dialog"><button class="close-button" aria-label="Close setlist">×</button></form></header>
       <ol>
-        ${songs.map((song, i) => `<li><button type="button" class="song-choice" data-song="${i}" aria-pressed="false"><span class="song-number">0${i + 1}</span><span><strong>${song.title}</strong><small>${songStyles[i]} · ${song.bpm} BPM</small></span><span class="song-arrow" aria-hidden="true">↗</span></button></li>`).join('')}
+        ${songs.map((song, i) => `<li><button type="button" class="song-choice" data-song="${i}" aria-pressed="false"><span class="song-number">0${i + 1}</span><span><strong>${song.title}</strong><small>${songStyles[i]} · ${song.bpm} BPM</small></span><span class="song-arrow" aria-hidden="true">↗</span></button><button class="read-song" data-index="${i}" aria-label="Lyrics for ${song.title}">Lyrics</button></li>`).join('')}
       </ol>
     </div>
   </dialog>
@@ -237,11 +244,53 @@ function timeLabel(seconds: number) {
 let builtInCues: SongCue[] = [];
 let lastWord = -2;
 
+const book = element<HTMLDialogElement>('songbook');
+const pages = element('book-lines');
+let following = false;
+function highlightLine(index: number) {
+  pages.querySelector('[aria-current]')?.removeAttribute('aria-current');
+  const line = pages.querySelector<HTMLElement>('[data-line="' + index + '"]');
+  if (!line) return;
+  line.setAttribute('aria-current', 'true');
+  pages.scrollTop += line.getBoundingClientRect().top - pages.getBoundingClientRect().top
+    - (pages.clientHeight - line.offsetHeight) / 2;
+}
+
+function readLyrics(title: string, lines: Lyric[], cues: SongCue[], live: boolean) {
+  following = live;
+  element('book-title').textContent = title;
+  pages.replaceChildren();
+  lines.forEach((line, i) => {
+    if (!line.text || cues[i]?.kind === 'count') return;
+    const p = document.createElement('p');
+    p.dataset.line = String(i);
+    p.textContent = line.text;
+    pages.append(p);
+  });
+  book.showModal();
+  pages.scrollTop = 0;
+  if (live) highlightLine(lastLyric);
+}
+for (const link of document.querySelectorAll<HTMLButtonElement>('.read-song')) {
+  link.onclick = () => {
+    const song = songs[Number(link.dataset.index)]!;
+    const cues = songCues(song);
+    readLyrics(song.title, cues, cues, false);
+  };
+}
+button('full-text').onclick = () => readLyrics(element('track-title').textContent || 'Lyrics', lyrics, builtInCues, true);
+
 function showLyrics(time: number) {
   const index = lyricAt(lyrics, time + .025);
   const cue = builtInCues[index];
   const words = cue?.words;
   const word = words?.findIndex(c => time + .025 >= c.start && time < c.end) ?? -1;
+  if (cue?.kind === 'instrumental' || cue?.kind === 'count') {
+    const next = builtInCues.find((line, i) => i > index && line.kind !== 'count' && line.text);
+    const label = next ? 'Vocals in ' + Math.max(1, Math.ceil(next.time - time)) + 's' : '';
+    if (element('previous').textContent !== label) element('previous').textContent = label;
+  }
+  if (book.open && following && index !== lastLyric) highlightLine(index);
   if (index === lastLyric && word === lastWord) return;
   lastWord = word;
   lastLyric = index;
@@ -251,7 +300,7 @@ function showLyrics(time: number) {
   const current = element('current');
   current.dataset.cue = instrumental ? 'instrumental' : cue?.kind ?? 'lyric';
   const previous = builtInCues[index - 1];
-  element('previous').textContent = countIn || instrumental || (previous && !previous.words)
+  if (!countIn && cue?.kind !== 'instrumental') element('previous').textContent = instrumental || (previous && !previous.words)
     ? '' : lyrics[index - 1]?.text || '';
   current.textContent = instrumental ? 'Instrumental' : text || (engine.duration ? 'Import LRC to display lyrics.' : 'Open an MP3 or WAV to begin.');
   if (words && text) {
@@ -263,12 +312,14 @@ function showLyrics(time: number) {
       return i ? [' ', span] : [span];
     }));
   }
-  element('upcoming').textContent = countIn ? '' : lyrics.slice(index + 1).find(line => line.text)?.text ?? '';
+  element('upcoming').textContent = lyrics.slice(index + 1).find((line, i) => line.text && builtInCues[index + 1 + i]?.kind !== 'count')?.text ?? '';
 }
 
 function setLyrics(lines: Lyric[], label: string, cues: SongCue[] = []) {
   builtInCues = cues;
   lyrics = lines;
+  button('full-text').hidden = !lines.length;
+  if (book.open && following) book.close();
   element('lyrics-label').textContent = label || 'No lyric file loaded';
   lastLyric = -2;
   showLyrics(engine.position);
@@ -451,7 +502,7 @@ for (const id of ['files', 'pitch-monitor']) {
   });
 }
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && !setlist.open && !review.open) {
+  if (event.key === 'Escape' && !book.open && !setlist.open && !review.open) {
     for (const id of ['files', 'pitch-monitor']) element<HTMLDetailsElement>(id).open = false;
   }
 });

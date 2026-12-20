@@ -502,3 +502,12 @@ dialog::backdrop { background: #100a07b3; }
   text-underline-offset: .2em;
 }
 .console-link:hover { background: transparent; color: #ffe4c1; }
+
+.setlist-paper li { display: flex; align-items: center; }
+.setlist-paper .song-choice { min-width: 0; flex: 1; }
+.setlist-paper .song-arrow { display: none; }
+.read-song { color: #482e1c; border: 1px solid #79502c75; background: transparent; padding: 10px 7px; }
+.read-song:hover, .read-song:focus-visible { background: #fff3cc; outline-color: #482e1c; }
+#book-lines { overflow: auto; max-height: 55dvh; margin-top: 1rem; overscroll-behavior: contain; }
+#book-lines p { padding: .35rem; margin: 0; line-height: 1.45; overflow-wrap: anywhere; }
+#book-lines [aria-current] { background: #492d1b; color: #fff2d6; }
