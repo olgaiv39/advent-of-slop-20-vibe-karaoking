@@ -1,8 +1,7 @@
-name: Verify take review on GitHub Pages
+name: Verify the final karaoke release
 on:
-  push:
-    branches: [day20-validation]
-    paths: [.github/workflows/day20-qa.yml, qa/browser.cjs]
+  workflow_dispatch:
+  pull_request:
 permissions:
   contents: read
 jobs:
@@ -10,8 +9,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     env:
-      KARAOKE_URL: https://olgaiv39.github.io/advent-of-slop-20-vibe-karaoking/
-      RELEASE: cbab2be2967322f91bc1c5792ac0875576871e34
       VITE_SITE_URL: https://olgaiv39.github.io/advent-of-slop-20-vibe-karaoking
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -31,13 +28,12 @@ jobs:
           if [ -z "$CHROME_BIN" ]; then
             "$RUNNER_TEMP/qa/node_modules/.bin/playwright" install --with-deps chromium
           fi
-          for i in {1..30}; do
-            if curl -fsS "$KARAOKE_URL?check=$RELEASE-$i" -o "$RUNNER_TEMP/live" && cmp -s dist/index.html "$RUNNER_TEMP/live"; then break; fi
-            sleep 5
-          done
-          cmp dist/index.html "$RUNNER_TEMP/live"
-          for file in dist/assets/* dist/preview.png; do
-            curl -fsS "$KARAOKE_URL${file#dist/}?check=$RELEASE" -o "$RUNNER_TEMP/live"
-            cmp "$file" "$RUNNER_TEMP/live"
+          mkdir -p "$RUNNER_TEMP/www/advent-of-slop-20-vibe-karaoking"
+          cp -a dist/. "$RUNNER_TEMP/www/advent-of-slop-20-vibe-karaoking/"
+          python3 -m http.server 4173 --bind 127.0.0.1 --directory "$RUNNER_TEMP/www" > "$RUNNER_TEMP/http.log" 2>&1 &
+          trap 'kill "$!" 2>/dev/null || true' EXIT
+          for i in {1..15}; do
+            curl -fsS http://127.0.0.1:4173/advent-of-slop-20-vibe-karaoking/ >/dev/null && break
+            sleep 1
           done
           node qa/browser.cjs

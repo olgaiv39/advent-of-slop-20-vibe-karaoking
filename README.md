@@ -1,11 +1,26 @@
 # Unplugged After Midnight
 
-A browser karaoke studio for Advent of AI Slop, Day 20. [Open the studio](https://olgaiv39.github.io/advent-of-slop-20-vibe-karaoking/).
+One microphone. One take. Choose an original song from the paper setlist and sing on a small acoustic stage, or bring a local MP3, WAV and timed LRC. [Open the studio](https://olgaiv39.github.io/advent-of-slop-20-vibe-karaoking/).
 
-Choose one of three original songs from the setlist or open a local MP3/WAV and import an LRC file. Enable the microphone to see live pitch and record a mixed take. Play it back and review measured vocal range, stability and, for built-in songs, pitch accuracy. Use headphones during recording.
+- **Last Light on the Landing** follows the habits that outlast a relationship. A fingerpicked motif returns alone before the final open chord.
+- **Rust and Silence** moves from inherited restraint to a quiet decision to stay. Low strings give way to a pause and a sparse ending.
+- **The Wrong Side of Sunday** puts a bright chorus against a story about work and family. The spoken bridge borrows the sound of hold music before the band returns and cuts out on the final word.
 
-Run `pnpm install --frozen-lockfile`, then `pnpm dev` or `pnpm build`. See [PHASE2.md](PHASE2.md) for the next iteration.
+## Audio and privacy
 
-The [Advent starter](https://github.com/QuesmaOrg/advent-of-slop-template) supplies the badge and publishing workflow. The arrangements, vocal guides, and lyrics are original and rendered locally. The original stage illustration was created with OpenAI ImageGen and is served locally. The setlist uses a local subset of [Caveat](https://github.com/googlefonts/caveat) under the [SIL Open Font License](public/licenses/caveat.txt).
+TypeScript and Vite serve a static browser app. Web Audio renders deterministic plucked strings, bass, restrained drums and a shared short room response. The vocal score drives word highlighting, the optional guide and pitch scoring. Spoken lines are timed and excluded from reference scoring.
 
-Built with OpenAI GPT-6 in Codex. Exact token usage was unavailable.
+The microphone is opt-in. YIN tracks a single clear voice to estimate range, sustained pitch stability and, for the built-in melodies, octave-tolerant pitch accuracy. The mic feeds the analyser and the recording mix. Guide audio goes to the speaker path. Recordings, playback and imports stay on the device. Takes are held in memory until downloaded. Capture needs HTTPS or localhost and a browser with MediaRecorder support. Imported songs report measured vocal stats.
+
+## Development
+
+```sh
+pnpm install --frozen-lockfile
+pnpm dev
+pnpm test
+pnpm build
+```
+
+The original music is rendered in the browser. The stage illustration was created with OpenAI ImageGen and is hosted locally. The setlist uses a subset of [Caveat](https://github.com/googlefonts/caveat) under the [SIL Open Font License](public/licenses/caveat.txt). The acoustic sound and studio atmosphere draw on Nirvana’s unplugged performance. [Nirvana performing “The Man Who Sold the World” on MTV Unplugged](https://www.youtube.com/watch?v=fregObNcHC8).
+
+Built in Codex with GPT-6 family models. Exact token usage was unavailable. The [Advent starter](https://github.com/QuesmaOrg/advent-of-slop-template) supplies the badge and publishing workflow.

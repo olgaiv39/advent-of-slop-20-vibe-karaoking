@@ -34,6 +34,7 @@ button:disabled, .switch:has(input:disabled) { opacity: .48; cursor: default; }
   background: radial-gradient(ellipse at 55% 44%, #312015, #110d0b 76%);
   --key: 245, 163, 91;
   --energy: 0;
+  --cue-dim: 0;
 }
 .stage-frame {
   position: absolute;
@@ -60,17 +61,33 @@ button:disabled, .switch:has(input:disabled) { opacity: .48; cursor: default; }
   opacity: calc(.08 + var(--energy) * .19);
   transition: opacity .55s linear, background-color .7s ease;
 }
-body[data-song="0"] .stage-backdrop { --key: 209, 157, 88; }
-body[data-song="1"] .stage-backdrop { --key: 207, 63, 66; }
-body[data-song="2"] .stage-backdrop { --key: 255, 195, 110; }
-body[data-song="1"] .stage-light { background: radial-gradient(ellipse at 75% 26%, rgba(var(--key), .84), transparent 64%); }
-body[data-song="2"] .stage-light { background: radial-gradient(ellipse at 49% 13%, rgba(var(--key), .94), transparent 56%); }
+body[data-song="0"] .stage-light {
+  background: radial-gradient(ellipse at 51% 24%, #e6a759a6, transparent 56%),
+    radial-gradient(ellipse at 15% 47%, #88885a82, transparent 58%);
+}
+body[data-song="1"] .stage-light {
+  background: radial-gradient(ellipse at 72% 24%, #d854579c, transparent 52%),
+    radial-gradient(ellipse at 16% 39%, #74529e69, transparent 62%);
+  opacity: calc(.19 + var(--energy) * .12 - var(--cue-dim) * .18);
+}
+body[data-song="2"] .stage-light {
+  background: radial-gradient(ellipse at 51% 14%, #ffc47fb5, transparent 54%);
+  opacity: calc(.13 + var(--energy) * .19);
+}
+body[data-lighting="spoken"] .stage-light {
+  background: radial-gradient(ellipse 20% 62% at 50% 30%, #ffbc818f, transparent);
+  opacity: .31;
+}
 body[data-scene="performance"] .stage-backdrop::after {
   background:
-    radial-gradient(ellipse at 50% 49%, #0c0808a8 0%, #0c080855 43%, #0c080820 70%),
+    radial-gradient(ellipse at 50% 49%, #0c080890 0%, #0c08084d 43%, #0c080816 70%),
     linear-gradient(0deg, #0e0a09ef, transparent 30%, transparent 79%, #100d0baf);
 }
 
+body[data-lighting="spoken"] .stage-backdrop::after {
+  background: radial-gradient(ellipse 28% 72% at 50% 36%, #140c0a08, #1009089e 73%),
+    linear-gradient(0deg, #0e0a09ef, transparent 30%);
+}
 .candle {
   position: absolute;
   width: 3.2%;
@@ -196,6 +213,7 @@ button:hover, .file:hover { border-color: #b9926b; background-color: #3a2a20; }
   text-wrap: balance;
   color: #fff3dc;
 }
+#current[data-cue="spoken"] { color: #ffe4c1; }
 #current[data-cue="instrumental"] { font-style: italic; color: #e9c79e; font-size: clamp(1.55rem, 4vw, 2.7rem); }
 #current[data-cue="count"] { color: #ffce8e; }
 .lyrics .previous, .lyrics .upcoming {
@@ -459,5 +477,5 @@ dialog::backdrop { background: #100a07b3; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
   .dust { display: none; }
-  .stage-light { opacity: .08; }
+  .stage-light, body[data-song] .stage-light, body[data-lighting] .stage-light { opacity: .11; }
 }
