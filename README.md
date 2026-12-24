@@ -24,3 +24,7 @@ pnpm build
 The setlist uses a local subset of [Caveat](https://github.com/googlefonts/caveat) under the [SIL Open Font License](public/licenses/caveat.txt). The stage illustration was created with OpenAI ImageGen and is hosted locally. The studio atmosphere draws on Nirvana’s unplugged performance. [Nirvana performing “The Man Who Sold the World” on MTV Unplugged](https://www.youtube.com/watch?v=fregObNcHC8).
 
 Built in Codex with GPT-6 family models. Exact token usage was unavailable. The [Advent starter](https://github.com/QuesmaOrg/advent-of-slop-template) supplies the badge and publishing workflow.
+
+## Docker
+
+Run `docker compose up --build` to serve the production build locally. See the [Docker guide](docs/docker.md) for the port, development and validation commands.
