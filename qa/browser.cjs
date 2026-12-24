@@ -11,6 +11,7 @@ const errors = [];
 const titles = ['Last Light on the Landing', 'Rust and Silence', 'The Wrong Side of Sunday'];
 const verses = ['I still reach left to pass you things', 'I saw my name beneath the loan', 'I told my wife I wouldn’t stay'];
 const verseTimes = [16.8, 13.9, 13.3];
+const introCountdownSeconds = [13, 10, 9];
 
 function tone(hz, seconds) {
   const size = 48000 * seconds * 2, bytes = Buffer.alloc(44 + size);
@@ -131,7 +132,7 @@ async function soundFixture(decoded) {
       await exact('#play','Play');
       await seek(3.9);
       await exact('#current', 'Instrumental');
-      await exact('#previous', '');
+      await exact('#previous', `Vocals in ${introCountdownSeconds[i]}s`);
       await seek(verseTimes[i]);
       await exact('#current', verses[i]);
       assert.ok(await page.evaluate(()=>window.maxSources<=2));
@@ -143,7 +144,7 @@ async function soundFixture(decoded) {
     await exact('#current','I asked for more room');
     await seek(115.6);
     await exact('#current','Instrumental');
-    await exact('#previous','');
+    await exact('#previous','Vocals in 13s');
     await page.locator('#fullscreen').click();
     await full();
     await page.locator('#fullscreen').click();
