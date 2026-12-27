@@ -23,7 +23,9 @@ export type CompletedTake = {
   limit?: Limit;
 };
 
-type Input = { stream?: MediaStream };
+type Input = { stream?: MediaStream; events: AbortController };
+const hasLiveAudio = (input?: Input) =>
+  input?.stream?.getAudioTracks().some(track => track.readyState === 'live') ?? false;
 type Take = {
   capture: Capture;
   destination?: MediaStreamAudioDestinationNode;
@@ -59,9 +61,8 @@ export class KaraokeAudio {
   private volume = .7;
   private guideEnabled = false;
   private pendingMic?: Input;
-  private micStream?: MediaStream;
+  private micInput?: Input;
   private micNodes: AudioNode[] = [];
-  private micEvents?: AbortController;
   analyser?: AnalyserNode;
   private take?: Take;
   private readonly stageWindow = new Float32Array(4321);
@@ -114,7 +115,7 @@ export class KaraokeAudio {
   get recording() { return this.take?.phase === 'recording'; }
   get startingTake() { return this.take?.phase === 'starting'; }
   get saving() { return this.take?.phase === 'saving'; }
-  get microphone() { return !!this.micStream; }
+  get microphone() { return hasLiveAudio(this.micInput); }
   get micPending() { return !!this.pendingMic; }
   get position() {
     const elapsed = this.source && this.graph ? this.graph.context.currentTime - this.started : 0;
@@ -253,69 +254,85 @@ export class KaraokeAudio {
   }
 
   async enableMic() {
-    if (this.micStream || this.pendingMic || this.disposed) return;
+    if (this.microphone || this.pendingMic || this.disposed) return;
+    if (this.micInput) this.disableMic();
     if (!navigator.mediaDevices?.getUserMedia) throw Error('Microphone capture is unavailable.');
     const context = this.context;
     const graph = this.graph!;
-    const request: Input = {};
+    const request: Input = { events: new AbortController() };
+    let nodes: AudioNode[] = [];
     this.pendingMic = request;
     this.changed();
     try {
       const permission = navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, autoGainControl: false, noiseSuppression: false },
       }).then(stream => {
-        if (this.pendingMic === request) request.stream = stream;
-        else stream.getTracks().forEach(track => track.stop());
+        if (this.pendingMic !== request) {
+          stream.getTracks().forEach(track => track.stop());
+          return;
+        }
+        request.stream = stream;
+        for (const track of stream.getAudioTracks()) track.addEventListener('ended', () => {
+          this.checkMic(request);
+        }, { once: true, signal: request.events.signal });
+        this.checkMic(request);
       });
-      const resume = context.state === 'running' ? undefined : context.resume();
-      await Promise.all([permission, resume]);
-      if (this.pendingMic !== request) return;
+      const resume = async () => { if (context.state !== 'running') await context.resume(); };
+      await Promise.all([permission, resume()]);
+      if (this.pendingMic !== request || !this.checkMic(request)) return;
       const stream = request.stream!;
       const mic = graph.context.createMediaStreamSource(stream);
-      this.micNodes.push(mic);
+      nodes.push(mic);
       const filter = graph.context.createBiquadFilter();
-      this.micNodes.push(filter);
+      nodes.push(filter);
       filter.type = 'highpass';
       filter.frequency.value = 60;
       const level = graph.context.createGain();
-      this.micNodes.push(level);
+      nodes.push(level);
       level.gain.value = .50;
       const analyser = graph.context.createAnalyser();
-      this.micNodes.push(analyser);
+      nodes.push(analyser);
       analyser.fftSize = 4096;
       mic.connect(filter).connect(analyser);
       filter.connect(level).connect(graph.mix);
-      this.micEvents = new AbortController();
-      for (const track of stream.getAudioTracks()) track.addEventListener('ended', () => {
-        if (this.micStream !== stream) return;
-        this.disableMic();
-        this.failed('The microphone disconnected. Backing playback is still available.');
-      }, { once: true, signal: this.micEvents.signal });
+      if (this.pendingMic !== request || !this.checkMic(request)) return;
       this.pendingMic = undefined;
-      this.micStream = stream;
+      this.micInput = request;
+      this.micNodes = nodes;
+      nodes = [];
       this.analyser = analyser;
       this.changed();
     } catch (problem) {
       if (this.pendingMic !== request) return;
       this.disableMic();
       throw problem;
+    } finally {
+      for (const node of nodes) node.disconnect();
     }
+  }
+
+  private checkMic(input: Input) {
+    if (this.pendingMic !== input && this.micInput !== input) return false;
+    if (hasLiveAudio(input)) return true;
+    this.disableMic();
+    this.failed('The microphone disconnected. Backing playback is still available.');
+    return false;
   }
 
   private cancelPendingMic() {
     const request = this.pendingMic;
     this.pendingMic = undefined;
+    request?.events.abort();
     request?.stream?.getTracks().forEach(track => track.stop());
   }
 
   disableMic() {
     this.cancelPendingMic();
     this.finishTake();
-    const stream = this.micStream;
-    this.micStream = undefined;
-    this.micEvents?.abort();
-    this.micEvents = undefined;
-    stream?.getTracks().forEach(track => track.stop());
+    const input = this.micInput;
+    this.micInput = undefined;
+    input?.events.abort();
+    input?.stream?.getTracks().forEach(track => track.stop());
     for (const node of this.micNodes) node.disconnect();
     this.micNodes = [];
     this.analyser = undefined;
@@ -323,7 +340,8 @@ export class KaraokeAudio {
   }
 
   async startTake(capture: Capture = { source: 0, frames: [], segment: 0 }) {
-    if (!this.micStream || !this.buffer || this.take || this.disposed) return false;
+    const input = this.micInput;
+    if (!input || !this.buffer || this.take || this.disposed || !this.checkMic(input)) return false;
     if (typeof MediaRecorder === 'undefined') throw Error('Recording is unavailable in this browser.');
     const context = this.context;
     const take: Take = {
@@ -334,7 +352,7 @@ export class KaraokeAudio {
     this.changed();
     try {
       if (context.state !== 'running') await context.resume();
-      if (this.take !== take) return false;
+      if (this.take !== take || !this.checkMic(input)) return false;
       const destination = context.createMediaStreamDestination();
       take.destination = destination;
       const types = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'];
@@ -347,6 +365,7 @@ export class KaraokeAudio {
       recorder.onstop = () => this.complete(take);
       recorder.onerror = () => this.failTake(take, 'The recorder stopped unexpectedly. You can try another take.');
       this.graph!.mix.connect(destination);
+      if (!this.checkMic(input)) return false;
       take.startedAt = context.currentTime;
       take.startedClock = performance.now();
       recorder.start(500);
@@ -356,7 +375,7 @@ export class KaraokeAudio {
         else this.finishTake('time');
       }, TAKE_MILLISECONDS);
       await this.playBacking(take);
-      if (this.take !== take) return false;
+      if (this.take !== take || !this.checkMic(input)) return false;
       take.phase = 'recording';
       this.changed();
       return true;
