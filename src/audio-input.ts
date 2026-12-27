@@ -1,29 +1,32 @@
 // These ceilings apply to app-owned input and PCM. Native decoder overhead is browser-managed.
 const MiB = 2 ** 20;
 export const MAX_FILE_BYTES = 64 * MiB;
-const MAX_SECONDS = 300;
+const MAX_SECONDS = 600;
 const MAX_PCM_BYTES = 112 * MiB;
 const MAX_REPLACEMENT_PCM = 192 * MiB;
 const fileError = 'Choose a complete MP3 or a PCM WAV file.';
-const sizeError = 'This track exceeds the audio budget. Choose a shorter mono or stereo file (up to 5 minutes).';
+const durationError = 'This track exceeds 10 minutes. Choose a shorter track.';
+const lengthError = 'Could not verify the track length. Try exporting it again as MP3 or PCM WAV.';
+const memoryError = 'This track is too large to play at this sample rate. Try a shorter or mono track.';
 
 type Shape = { channels: number; frames: number; rate: number };
 
-function bytesFor({ channels, frames, rate }: Shape, outputRate = rate) {
+export function estimatePcmBytes({ channels, frames, rate }: Shape, outputRate = rate) {
   if (channels !== 1 && channels !== 2) throw Error('Choose a mono or stereo backing track.');
   for (const sampleRate of [rate, outputRate]) {
     if (!Number.isInteger(sampleRate) || sampleRate < 8000 || sampleRate > 96000) {
       throw Error('Choose a backing track with a supported sample rate (8–96 kHz).');
     }
   }
-  if (!Number.isSafeInteger(frames) || frames < 1 || frames > rate * MAX_SECONDS) throw Error(sizeError);
+  if (!Number.isSafeInteger(frames) || frames < 1) throw Error(lengthError);
+  if (frames > rate * MAX_SECONDS) throw Error(durationError);
   const bytes = Math.ceil(frames * outputRate / rate) * channels * 4;
-  if (bytes > MAX_PCM_BYTES) throw Error(sizeError);
+  if (bytes > MAX_PCM_BYTES) throw Error(memoryError);
   return bytes;
 }
 
 function readWav(bytes: DataView): Shape {
-  const invalid = () => Error('This WAV file has unsupported or inconsistent audio data. Export it as PCM WAV.');
+  const invalid = () => Error('This WAV file is incomplete or inconsistent. Try exporting it again as PCM WAV.');
   if (bytes.getUint32(4, true) !== bytes.byteLength - 8) throw invalid();
   let shape: Omit<Shape, 'frames'> | undefined;
   let frameBytes = 0, dataBytes: number | undefined;
@@ -50,15 +53,18 @@ function readWav(bytes: DataView): Shape {
           || bytes.getUint32(start + 36) !== 0x00389b71) throw invalid();
         format = bytes.getUint32(start + 24, true);
       }
-      if (!(format === 1 && [8, 16, 24, 32].includes(bits) || format === 3 && [32, 64].includes(bits))
-        || !channels || frameBytes !== channels * bits / 8 || average !== rate * frameBytes) throw invalid();
+      if (!(format === 1 && [8, 16, 24, 32].includes(bits) || format === 3 && [32, 64].includes(bits))) {
+        throw Error('This WAV encoding is unsupported. Export the track as PCM WAV or MP3.');
+      }
+      if (!channels || frameBytes !== channels * bits / 8 || average !== rate * frameBytes) throw invalid();
       shape = { channels, rate };
     } else if (id === 0x64617461) { // data
       if (!shape || dataBytes !== undefined) throw invalid();
       dataBytes = length;
     }
   }
-  if (!shape || !dataBytes || dataBytes % frameBytes) throw invalid();
+  if (!shape || !dataBytes) throw Error(lengthError);
+  if (dataBytes % frameBytes) throw invalid();
   return { ...shape, frames: dataBytes / frameBytes };
 }
 
@@ -100,10 +106,11 @@ function readMp3(bytes: DataView): Shape {
     const bitrate = (version === 3 ? bitratesV1 : bitratesV2)[bitrateIndex]!;
     offset += Math.floor((version === 3 ? 144000 : 72000) * bitrate / rate) + ((header >>> 9) & 1);
     frames += version === 3 ? 1152 : 576;
-    if (frames > rate * MAX_SECONDS) throw Error(sizeError);
+    if (frames > rate * MAX_SECONDS) throw Error(durationError);
     packets++;
   }
-  if (offset !== end || packets < 2) throw invalid();
+  if (offset !== end) throw invalid();
+  if (packets < 2) throw Error(lengthError);
   return { rate, channels, frames };
 }
 
@@ -124,11 +131,12 @@ export async function inspectAudio(file: Blob, outputRate: number | (() => numbe
   if (!current()) return undefined;
   if (encoded.byteLength !== file.size) throw Error(fileError);
   const shape = wav ? readWav(new DataView(encoded)) : readMp3(new DataView(encoded));
-  return { ...shape, pcmBytes: bytesFor(shape, typeof outputRate === 'number' ? outputRate : outputRate()), encoded };
+  const decodedRate = typeof outputRate === 'number' ? outputRate : outputRate();
+  return { ...shape, decodedRate, pcmBytes: estimatePcmBytes(shape, decodedRate), encoded };
 }
 
 export function validateDecoded(buffer: AudioBuffer) {
-  const bytes = bytesFor({ channels: buffer.numberOfChannels, frames: buffer.length, rate: buffer.sampleRate });
+  const bytes = estimatePcmBytes({ channels: buffer.numberOfChannels, frames: buffer.length, rate: buffer.sampleRate });
   if (!Number.isFinite(buffer.duration) || Math.abs(buffer.duration - buffer.length / buffer.sampleRate) > 1 / buffer.sampleRate) {
     throw Error('The decoder returned inconsistent audio. Try exporting the track again.');
   }
@@ -192,7 +200,7 @@ export class AudioImports {
           if (!current()) { job.resolve(); continue; }
           const decoded = validateDecoded(buffer);
           checkReplacement(decoded);
-          if (buffer.numberOfChannels !== metadata.channels
+          if (buffer.sampleRate !== metadata.decodedRate || buffer.numberOfChannels !== metadata.channels
             || decoded > metadata.pcmBytes + 4 * metadata.channels) {
             throw Error('The decoded track does not match its verified dimensions. Try exporting it again.');
           }

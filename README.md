@@ -14,7 +14,7 @@ The microphone is opt-in. YIN tracks a single clear voice to estimate range and 
 
 ### Import and recording limits
 
-Use mono or stereo MP3 or PCM WAV, up to 64 MiB and five minutes. The studio checks actual file structure, checks 8–96 kHz sample rates and budgets decoded audio. A high-rate file can exceed the decoded budget before five minutes. Unsupported or incomplete headers and MP3 frame layouts need a fresh export. If a file is too large to open alongside the current track, choose a smaller file or switch to the setlist first. A failed import keeps the current track.
+Use mono or stereo MP3 or PCM WAV, up to 64 MiB and ten minutes. The studio checks file structure and supports 8–96 kHz sample rates. Decoded audio is limited to 112 MiB per track and 192 MiB including the current backing and guide. Long stereo or high-rate tracks can reach the memory limit before ten minutes. Unsupported or incomplete headers and MP3 frame layouts need a fresh export. If a file is too large to open alongside the current track, choose a smaller file or switch to the setlist first. A failed import keeps the current track.
 
 Takes stop automatically at ten minutes or when they approach their recording size limit. A completed take remains available until the next successful take. Switching browser tabs keeps an active take where the browser supports background capture. Leaving the page releases the microphone and the audio session. Browser suspension or unusually late recording data can interrupt capture.
 
