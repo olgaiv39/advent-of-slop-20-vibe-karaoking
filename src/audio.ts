@@ -1,78 +1,137 @@
-interface Take {
-  recorder: MediaRecorder;
-  destination: MediaStreamAudioDestinationNode;
-}
+import type { PitchFrame, ReferenceNote } from './analytics';
+
+export const TAKE_MILLISECONDS = 10 * 60 * 1000;
+export const TAKE_BYTES_STOP = 24 * 2 ** 20;
+const TAKE_BYTES_MAX = 32 * 2 ** 20;
+const TAKE_CHUNKS_STOP = 1400;
+const TAKE_CHUNKS_MAX = 1600;
+const MAX_PITCH_FRAMES = 8000;
+
+type Capture = {
+  source: number;
+  score?: ReferenceNote[];
+  frames: PitchFrame[];
+  segment: number;
+  last?: { time: number; position: number };
+};
+
+type Limit = 'time' | 'size';
+export type CompletedTake = {
+  blob: Blob;
+  capture: Capture;
+  duration: number;
+  limit?: Limit;
+};
+
+type Input = { stream?: MediaStream };
+type Take = {
+  capture: Capture;
+  destination?: MediaStreamAudioDestinationNode;
+  recorder?: MediaRecorder;
+  phase: 'starting' | 'recording' | 'saving';
+  startedAt: number;
+  startedClock: number;
+  duration: number;
+  bytes: number;
+  chunks: Blob[];
+  timer?: ReturnType<typeof setTimeout>;
+  limit?: Limit;
+};
+
+type Graph = {
+  context: AudioContext;
+  backing: GainNode;
+  monitor: GainNode;
+  guide: GainNode;
+  mix: WaveShaperNode;
+};
 
 export class KaraokeAudio {
-  private ctx?: AudioContext;
-  private backing?: GainNode;
-  private monitor?: GainNode;
-  private mix?: WaveShaperNode;
+  private graph?: Graph;
+  private disposed = false;
   private buffer?: AudioBuffer;
-  private source?: AudioBufferSourceNode;
   private guideBuffer?: AudioBuffer;
-  private guideSource?: AudioBufferSourceNode;
-  private guideGain?: GainNode;
-  private guideEnabled = false;
-  private micStream?: MediaStream;
-  private micInput?: MediaStreamAudioSourceNode;
-  private micFilter?: BiquadFilterNode;
-  private micLevel?: GainNode;
-  private take?: Take;
-  private offset = 0;
-  private started = 0;
+  private source?: AudioBufferSourceNode;
   private playbackEpoch = 0;
-  private micEpoch = 0;
+  private guideSource?: AudioBufferSourceNode;
+  private started = 0;
+  private offset = 0;
   private volume = .7;
+  private guideEnabled = false;
+  private pendingMic?: Input;
+  private micStream?: MediaStream;
+  private micNodes: AudioNode[] = [];
+  private micEvents?: AbortController;
   analyser?: AnalyserNode;
+  private take?: Take;
+  private readonly stageWindow = new Float32Array(4321);
 
   constructor(
     private readonly changed: () => void,
-    private readonly saved: (blob: Blob) => void,
-    private readonly failed: (message: string) => void,
+    private readonly saved: (take: CompletedTake) => void,
+    private readonly failed: (message: string, capture?: Capture) => void,
   ) {}
 
   get context(): AudioContext {
-    if (this.ctx) return this.ctx;
-    const ctx = new AudioContext({ latencyHint: 'interactive' });
-    this.ctx = ctx;
-    this.backing = ctx.createGain();
-    this.monitor = ctx.createGain();
-    this.monitor.gain.value = this.volume;
-    this.backing.connect(this.monitor).connect(ctx.destination);
-    this.guideGain = ctx.createGain();
-    this.guideGain.gain.value = this.guideEnabled ? .54 : 0;
-    this.guideGain.connect(this.monitor);
+    if (this.disposed) throw Error('This audio session has ended.');
+    if (this.graph) return this.graph.context;
+    const context = new AudioContext({ latencyHint: 'interactive' });
+    try {
+      const backing = context.createGain();
+      const monitor = context.createGain();
+      monitor.gain.value = this.volume;
+      backing.connect(monitor).connect(context.destination);
+      const guide = context.createGain();
+      guide.gain.value = this.guideEnabled ? .54 : 0;
+      guide.connect(monitor);
 
-    this.mix = ctx.createWaveShaper();
-    const curve = new Float32Array(4097);
-    for (let i = 0; i < curve.length; i++) {
-      const x = 2 * i / (curve.length - 1) - 1, magnitude = Math.abs(x);
-      curve[i] = magnitude < .8 ? x : Math.sign(x) * (.8 + .17 * Math.tanh((magnitude - .8) / .17));
+      // Preserve the published linear mix. The former computed curve was never attached.
+      const mix = context.createWaveShaper();
+      const backingLevel = context.createGain();
+      backingLevel.gain.value = .46;
+      backing.connect(backingLevel).connect(mix);
+      this.graph = { context, backing, monitor, guide, mix };
+      return context;
+    } catch (problem) {
+      void context.close().catch(() => {});
+      throw problem;
     }
-    const backingLevel = ctx.createGain();
-    backingLevel.gain.value = .46;
-    this.backing.connect(backingLevel).connect(this.mix);
-    return ctx;
   }
 
   get duration() { return this.buffer?.duration ?? 0; }
+  get retainedBytes() {
+    return (this.buffer ? this.buffer.length * this.buffer.numberOfChannels * 4 : 0)
+      + (this.guideBuffer ? this.guideBuffer.length * this.guideBuffer.numberOfChannels * 4 : 0);
+  }
   get playing() { return !!this.source; }
-  get recording() { return this.take?.recorder.state === 'recording'; }
-  get saving() { return !!this.take && !this.recording; }
+  get recording() { return this.take?.phase === 'recording'; }
+  get startingTake() { return this.take?.phase === 'starting'; }
+  get saving() { return this.take?.phase === 'saving'; }
   get microphone() { return !!this.micStream; }
+  get micPending() { return !!this.pendingMic; }
   get position() {
-    const elapsed = this.source && this.ctx ? this.ctx.currentTime - this.started : 0;
+    const elapsed = this.source && this.graph ? this.graph.context.currentTime - this.started : 0;
     return Math.min(this.duration, this.offset + elapsed);
   }
 
-  async decode(file: File) {
-    return this.context.decodeAudioData(await file.arrayBuffer());
+  stageRms() {
+    const buffer = this.buffer;
+    if (!buffer || !this.playing) return 0;
+    const start = Math.floor(this.position * buffer.sampleRate);
+    const step = Math.max(1, Math.floor(buffer.sampleRate * .003));
+    const limit = Math.min(buffer.length - start, 15 * step + 1, this.stageWindow.length);
+    if (limit <= 0) return 0;
+    buffer.copyFromChannel(this.stageWindow, 0, start);
+    let sum = 0;
+    for (let i = 0; i < limit; i += step) sum += this.stageWindow[i]! ** 2;
+    return Number.isFinite(sum) ? Math.sqrt(sum / 16) : 0;
   }
 
   setBacking(buffer: AudioBuffer, guide?: AudioBuffer) {
+    if (this.disposed) return;
     this.finishTake();
     this.pause();
+    if (this.buffer) this.cancelPendingMic();
     this.buffer = buffer;
     this.guideBuffer = guide;
     this.offset = 0;
@@ -80,17 +139,31 @@ export class KaraokeAudio {
   }
 
   async play() {
-    const ctx = this.context;
-    if (this.source || !this.buffer) return;
+    if (this.source || !this.buffer || this.disposed) return;
+    const context = this.context;
     const request = ++this.playbackEpoch;
-    if (ctx.state !== 'running') await ctx.resume();
+    if (context.state !== 'running') {
+      try { await context.resume(); } catch (problem) {
+        if (request === this.playbackEpoch) throw problem;
+        return;
+      }
+    }
     if (this.source || request !== this.playbackEpoch) return;
     if (this.offset >= this.duration - .015) this.offset = 0;
-    const source = ctx.createBufferSource();
-    source.buffer = this.buffer;
-    source.connect(this.backing!);
-    this.started = ctx.currentTime;
-    this.source = source;
+    const source = context.createBufferSource();
+    try {
+      source.buffer = this.buffer;
+      source.connect(this.graph!.backing);
+      const started = context.currentTime;
+      this.startGuide(started, this.offset);
+      source.start(started, this.offset);
+      this.started = started;
+      this.source = source;
+    } catch (problem) {
+      this.stopGuide();
+      source.disconnect();
+      throw problem;
+    }
     source.onended = () => {
       source.disconnect();
       if (this.source !== source) return;
@@ -100,8 +173,6 @@ export class KaraokeAudio {
       this.finishTake();
       this.changed();
     };
-    this.startGuide(this.started, this.offset);
-    source.start(this.started, this.offset);
     this.changed();
   }
 
@@ -121,8 +192,9 @@ export class KaraokeAudio {
 
   async seek(seconds: number) {
     const keepPlaying = this.playing;
+    if (this.startingTake) this.finishTake();
     this.pause();
-    this.offset = Math.max(0, Math.min(this.duration, seconds));
+    this.offset = Math.max(0, Math.min(this.duration, Number.isFinite(seconds) ? seconds : 0));
     if (keepPlaying && this.offset < this.duration - .015) await this.play();
     else {
       if (this.offset >= this.duration - .015) this.finishTake();
@@ -133,20 +205,21 @@ export class KaraokeAudio {
   replaceGuide(buffer: AudioBuffer) {
     this.stopGuide();
     this.guideBuffer = buffer;
-    if (this.source && this.ctx) {
-      const now = this.ctx.currentTime;
-      const position = this.offset + now - this.started;
-      this.startGuide(now, position);
-    }
+    if (this.source && this.graph) this.startGuide(this.graph.context.currentTime, this.position);
   }
 
   private startGuide(time: number, position: number) {
-    if (!this.ctx || !this.guideBuffer || position >= this.guideBuffer.duration) return;
-    const guide = this.ctx.createBufferSource();
-    guide.buffer = this.guideBuffer;
-    guide.connect(this.guideGain!);
-    this.guideSource = guide;
-    guide.start(time, position);
+    if (!this.graph || !this.guideBuffer || position >= this.guideBuffer.duration) return;
+    const guide = this.graph.context.createBufferSource();
+    try {
+      guide.buffer = this.guideBuffer;
+      guide.connect(this.graph.guide);
+      guide.start(time, position);
+      this.guideSource = guide;
+    } catch (problem) {
+      guide.disconnect();
+      throw problem;
+    }
   }
 
   private stopGuide() {
@@ -157,134 +230,225 @@ export class KaraokeAudio {
 
   setGuide(enabled: boolean) {
     this.guideEnabled = enabled;
-    if (this.guideGain && this.ctx) this.guideGain.gain.setTargetAtTime(enabled ? .54 : 0, this.ctx.currentTime, .02);
+    if (this.graph) this.graph.guide.gain.setTargetAtTime(enabled ? .54 : 0, this.graph.context.currentTime, .02);
   }
 
   setVolume(volume: number) {
     this.volume = volume;
-    if (this.monitor && this.ctx) this.monitor.gain.setTargetAtTime(volume, this.ctx.currentTime, .02);
+    if (this.graph) this.graph.monitor.gain.setTargetAtTime(volume, this.graph.context.currentTime, .02);
   }
 
   async enableMic() {
-    if (this.micStream) return;
-    if (!navigator.mediaDevices?.getUserMedia) throw new Error('Microphone capture is unavailable.');
-    const request = ++this.micEpoch;
-    const ctx = this.context;
-    const resumed = ctx.state === 'running' ? Promise.resolve() : ctx.resume();
-    // Handle a rejected resume even if the permission prompt also rejects.
-    void resumed.catch(() => {});
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, autoGainControl: false, noiseSuppression: false },
-    });
+    if (this.micStream || this.pendingMic || this.disposed) return;
+    if (!navigator.mediaDevices?.getUserMedia) throw Error('Microphone capture is unavailable.');
+    const context = this.context;
+    const graph = this.graph!;
+    const request: Input = {};
+    this.pendingMic = request;
+    this.changed();
     try {
-      await resumed;
-      if (request !== this.micEpoch) {
-        stream.getTracks().forEach(track => track.stop());
-        return;
-      }
-      this.micStream = stream;
-      this.micInput = ctx.createMediaStreamSource(stream);
-      this.micFilter = ctx.createBiquadFilter();
-      this.micFilter.type = 'highpass';
-      this.micFilter.frequency.value = 60;
-      this.micLevel = ctx.createGain();
-      this.micLevel.gain.value = .50;
-      this.analyser = ctx.createAnalyser();
-      this.analyser.fftSize = 4096;
-      this.micInput.connect(this.micFilter);
-      this.micFilter.connect(this.analyser);
-      // The microphone feeds the recorder only. There is no speaker connection.
-      this.micFilter.connect(this.micLevel).connect(this.mix!);
+      const permission = navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, autoGainControl: false, noiseSuppression: false },
+      }).then(stream => {
+        if (this.pendingMic === request) request.stream = stream;
+        else stream.getTracks().forEach(track => track.stop());
+      });
+      const resume = context.state === 'running' ? undefined : context.resume();
+      await Promise.all([permission, resume]);
+      if (this.pendingMic !== request) return;
+      const stream = request.stream!;
+      const mic = graph.context.createMediaStreamSource(stream);
+      this.micNodes.push(mic);
+      const filter = graph.context.createBiquadFilter();
+      this.micNodes.push(filter);
+      filter.type = 'highpass';
+      filter.frequency.value = 60;
+      const level = graph.context.createGain();
+      this.micNodes.push(level);
+      level.gain.value = .50;
+      const analyser = graph.context.createAnalyser();
+      this.micNodes.push(analyser);
+      analyser.fftSize = 4096;
+      mic.connect(filter).connect(analyser);
+      filter.connect(level).connect(graph.mix);
+      this.micEvents = new AbortController();
       for (const track of stream.getAudioTracks()) track.addEventListener('ended', () => {
         if (this.micStream !== stream) return;
         this.disableMic();
         this.failed('The microphone disconnected. Backing playback is still available.');
-      }, { once: true });
+      }, { once: true, signal: this.micEvents.signal });
+      this.pendingMic = undefined;
+      this.micStream = stream;
+      this.analyser = analyser;
       this.changed();
-    } catch (error) {
-      if (this.micStream === stream) this.disableMic();
-      else stream.getTracks().forEach(track => track.stop());
-      throw error;
+    } catch (problem) {
+      if (this.pendingMic !== request) return;
+      this.disableMic();
+      throw problem;
     }
   }
 
+  private cancelPendingMic() {
+    const request = this.pendingMic;
+    this.pendingMic = undefined;
+    request?.stream?.getTracks().forEach(track => track.stop());
+  }
+
   disableMic() {
-    this.micEpoch++;
+    this.cancelPendingMic();
     this.finishTake();
     const stream = this.micStream;
     this.micStream = undefined;
+    this.micEvents?.abort();
+    this.micEvents = undefined;
     stream?.getTracks().forEach(track => track.stop());
-    this.micInput?.disconnect();
-    this.micFilter?.disconnect();
-    this.micLevel?.disconnect();
-    this.analyser?.disconnect();
-    this.micInput = undefined;
-    this.micFilter = undefined;
-    this.micLevel = undefined;
+    for (const node of this.micNodes) node.disconnect();
+    this.micNodes = [];
     this.analyser = undefined;
     this.changed();
   }
 
-  async startTake() {
-    if (!this.micStream || !this.buffer || this.take) return;
-    if (typeof MediaRecorder === 'undefined') throw new Error('Recording is unavailable in this browser.');
-    const ctx = this.context;
-    if (ctx.state !== 'running') await ctx.resume();
-    if (!this.micStream || this.take) return;
-    const destination = ctx.createMediaStreamDestination();
-    const types = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'];
-    const mimeType = types.find(type => MediaRecorder.isTypeSupported(type));
-    let take: Take | undefined;
+  async startTake(capture: Capture = { source: 0, frames: [], segment: 0 }) {
+    if (!this.micStream || !this.buffer || this.take || this.disposed) return false;
+    if (typeof MediaRecorder === 'undefined') throw Error('Recording is unavailable in this browser.');
+    const context = this.context;
+    const take: Take = {
+      capture, phase: 'starting', startedAt: 0, startedClock: 0, duration: 0,
+      bytes: 0, chunks: [],
+    };
+    this.take = take;
+    this.changed();
     try {
-      const recorder = new MediaRecorder(destination.stream, mimeType ? { mimeType } : undefined);
-      take = { recorder, destination };
-      this.take = take;
-      const current = take;
-      const chunks: Blob[] = [];
-      let error = false;
-      recorder.ondataavailable = event => {
-        if (event.data.size) chunks.push(event.data);
-      };
-      recorder.onstop = () => {
-        this.releaseTake(current);
-        if (error) return;
-        const blob = new Blob(chunks, { type: recorder.mimeType || chunks[0]?.type });
-        if (blob.size) this.saved(blob);
-        else this.failed('The take was empty. Try a longer recording.');
-      };
-      recorder.onerror = () => {
-        error = true;
-        this.releaseTake(current);
-        this.failed('The recorder stopped unexpectedly. You can try another take.');
-      };
-      this.mix!.connect(destination);
+      if (context.state !== 'running') await context.resume();
+      if (this.take !== take) return false;
+      const destination = context.createMediaStreamDestination();
+      take.destination = destination;
+      const types = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'];
+      const mimeType = types.find(type => MediaRecorder.isTypeSupported(type));
+      const recorder = new MediaRecorder(destination.stream, {
+        ...(mimeType && { mimeType }), audioBitsPerSecond: 128000,
+      });
+      take.recorder = recorder;
+      recorder.ondataavailable = event => this.collect(take, event.data);
+      recorder.onstop = () => this.complete(take);
+      recorder.onerror = () => this.failTake(take, 'The recorder stopped unexpectedly. You can try another take.');
+      this.graph!.mix.connect(destination);
+      take.startedAt = context.currentTime;
+      take.startedClock = performance.now();
       recorder.start(500);
+      take.timer = setTimeout(() => {
+        if (this.take !== take) return;
+        if (take.phase === 'starting') this.failTake(take, 'The recording did not start. Try again.');
+        else this.finishTake('time');
+      }, TAKE_MILLISECONDS);
       await this.play();
+      if (this.take !== take) return false;
+      take.phase = 'recording';
       this.changed();
-    } catch (error) {
-      if (take && this.take === take) {
-        if (take.recorder.state !== 'inactive') this.finishTake();
-        else this.releaseTake(take);
-      } else destination.stream.getTracks().forEach(track => track.stop());
-      throw error;
+      return true;
+    } catch (problem) {
+      if (this.take !== take) return false;
+      this.releaseTake(take);
+      throw problem;
     }
   }
 
-  finishTake() {
+  sampleTake(time: number, position: number) {
     const take = this.take;
-    if (take && take.recorder.state !== 'inactive') {
-      take.recorder.stop();
-      this.changed();
+    if (take?.phase !== 'recording' || !this.playing || take.capture.frames.length >= MAX_PITCH_FRAMES) return;
+    return { capture: take.capture, time: Math.max(0, time - take.startedAt), position };
+  }
+
+  resetTakeSegment(score?: ReferenceNote[]) {
+    const capture = this.take?.capture;
+    if (!capture) return;
+    if (score) capture.score = score;
+    capture.last = undefined;
+  }
+
+  finishTake(limit?: Limit) {
+    const take = this.take;
+    if (!take || take.phase === 'saving') return;
+    if (take.phase === 'starting') {
+      this.releaseTake(take);
+      this.playbackEpoch++;
+      return;
     }
+    take.phase = 'saving';
+    take.limit = limit;
+    take.duration = this.elapsed(take);
+    clearTimeout(take.timer);
+    try {
+      if (take.recorder!.state !== 'inactive') take.recorder!.stop();
+    } catch {
+      this.failTake(take, 'The recording could not be finalized. You can try another take.');
+      return;
+    }
+    this.changed();
+  }
+
+  private elapsed(take: Take) {
+    return Math.max(0, (this.graph?.context.currentTime ?? take.startedAt) - take.startedAt);
+  }
+
+  private collect(take: Take, data: Blob) {
+    if (this.take !== take) return;
+    if (data.size > TAKE_BYTES_MAX - take.bytes || (data.size && take.chunks.length >= TAKE_CHUNKS_MAX)) {
+      this.failTake(take, 'The browser delivered more recording data than can be saved. Try a shorter take.');
+      return;
+    }
+    if (data.size) { take.chunks.push(data); take.bytes += data.size; }
+    if (take.phase === 'recording') {
+      if (take.bytes >= TAKE_BYTES_STOP || take.chunks.length >= TAKE_CHUNKS_STOP) this.finishTake('size');
+      else if (performance.now() - take.startedClock >= TAKE_MILLISECONDS || this.elapsed(take) * 1000 >= TAKE_MILLISECONDS) {
+        this.finishTake('time');
+      }
+    }
+  }
+
+  private complete(take: Take) {
+    if (this.take !== take) return;
+    const started = take.phase !== 'starting';
+    const duration = take.phase === 'saving' ? take.duration : this.elapsed(take);
+    const blob = started ? new Blob(take.chunks, { type: take.recorder!.mimeType || take.chunks[0]?.type }) : undefined;
+    this.releaseTake(take);
+    if (blob?.size) this.saved({ blob, capture: take.capture, duration, limit: take.limit });
+    else this.failed(started ? 'The take was empty. Try a longer recording.' : 'The recording did not start.', take.capture);
+  }
+
+  private failTake(take: Take, message: string) {
+    if (this.take !== take) return;
+    this.releaseTake(take);
+    this.failed(message, take.capture);
   }
 
   private releaseTake(take: Take) {
-    try { this.mix?.disconnect(take.destination); } catch { /* The output was already detached. */ }
-    take.destination.stream.getTracks().forEach(track => track.stop());
-    if (this.take === take) {
-      this.take = undefined;
-      this.changed();
+    this.take = undefined;
+    clearTimeout(take.timer);
+    const recorder = take.recorder;
+    if (recorder) {
+      recorder.ondataavailable = recorder.onstop = recorder.onerror = null;
+      if (recorder.state !== 'inactive') {
+        try { recorder.stop(); } catch { /* Stop may race with native termination. */ }
+      }
     }
+    if (take.destination) {
+      try { this.graph?.mix.disconnect(take.destination); } catch { /* No connection was installed. */ }
+      take.destination.stream.getTracks().forEach(track => track.stop());
+    }
+    take.chunks.length = 0;
+    this.changed();
+  }
+
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    if (this.take) this.releaseTake(this.take);
+    this.disableMic();
+    this.pause();
+    this.buffer = this.guideBuffer = undefined;
+    const graph = this.graph;
+    this.graph = undefined;
+    if (graph) void graph.context.close().catch(() => {});
   }
 }
-
