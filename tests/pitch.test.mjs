@@ -55,3 +55,34 @@ test('silence, seeded noise and non-finite data cannot seed a displayed pitch or
     assert.equal(pitch.rms, 0);
   }
 });
+
+function mixture(rate, hz, amplitudes, phases) {
+  return Float32Array.from({ length: 4096 }, (_, index) => {
+    const angle = 2 * Math.PI * hz * (index - 2047.5) / rate;
+    return amplitudes.reduce((sample, amplitude, harmonic) =>
+      sample + amplitude * Math.sin((harmonic + 1) * angle + phases[harmonic]), 0);
+  });
+}
+
+test('strong third harmonics recover a supported lower fundamental across sample rates and phases', () => {
+  const pitch = new PitchReader();
+  for (const rate of [22050, 32000, 44100, 48000, 88200, 96000]) {
+    for (const phase of [.2, 1.7]) {
+      const hz = 147.63;
+      const reading = pitch.estimate(mixture(rate, hz, [.08, .016, .5], [phase, 1.1, 2.4]), rate);
+      assert(reading && error(reading.hz, hz) < 15);
+      const pure = pitch.estimate(mixture(rate, hz, [0, 0, .5], [phase, 1.1, 2.4]), rate);
+      assert(pure && error(pure.hz, hz * 3) < 12);
+    }
+  }
+});
+
+test('a better repeated lag alone cannot introduce an unsupported octave-down estimate', () => {
+  const hz = 497.41688607865945, rate = 44100;
+  // Diagnostic example in which tripling the first fitted lag proposes half the true frequency.
+  const input = mixture(rate, hz,
+    [.11857920764246956, .026087425681343302, .35617634338415116],
+    [1.2757193440884413, 4.439561201292586, 2.0505711072259865]);
+  const result = new PitchReader().estimate(input, rate);
+  assert(!result || error(result.hz, hz / 2) > 50);
+});

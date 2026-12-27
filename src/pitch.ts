@@ -65,6 +65,7 @@ export class PitchReader {
     while (period < maxLag && this.difference[period + 1]! < this.difference[period]!) period++;
     // Compare fitted minima. At short periods the integer lag alone can make a pure
     // high tone look less periodic than an integer-friendly octave-down candidate.
+    const firstPeriod = period;
     let shift = this.shift(period, maxLag);
     const short = this.trough(period, shift, maxLag);
     if (short > .025 && 2 * period < maxLag) {
@@ -81,12 +82,50 @@ export class PitchReader {
         shift = longerShift;
       }
     }
+    // A dominant third harmonic can make the one-third period win first.
+    if (period === firstPeriod && short > .009) {
+      const centre = Math.round(3 * (period + shift));
+      if (centre < maxLag) {
+        let longer = centre;
+        for (let lag = centre - 2; lag <= Math.min(centre + 2, maxLag - 1); lag++) {
+          if (this.difference[lag]! < this.difference[longer]!) longer = lag;
+        }
+        const longerShift = this.shift(longer, maxLag);
+        const full = this.trough(longer, longerShift, maxLag);
+        if (full < .28 * short && short - full > .009
+          && this.difference[longer]! <= this.difference[longer - 1]!
+          && this.difference[longer]! <= this.difference[longer + 1]!
+          && this.hasFundamental(longer + longerShift, length)) {
+          period = longer;
+          shift = longerShift;
+        }
+      }
+    }
     const estimate = rate / (period + shift);
     // The discrete parabolic fit has a small positive bias near the upper edge.
     if (estimate < 64 * .999 || estimate > 1050 * 1.004) return null;
     const hz = Math.min(1050, Math.max(64, estimate));
     const midi = 69 + 12 * Math.log2(hz / 440);
     return { hz, confidence: 1 - this.difference[period]!, midi, name: noteName(midi) };
+  }
+
+
+  private hasFundamental(period: number, length: number) {
+    // Check coherent energy at the proposed fundamental over whole cycles.
+    const count = Math.floor(Math.floor(length / period) * period);
+    if (count < 2 * period) return false;
+    const step = 2 * Math.PI / period;
+    const c = Math.cos(step), s = Math.sin(step);
+    let x = 1, y = 0, real = 0, imaginary = 0;
+    for (let i = 0; i < count; i++) {
+      const sample = this.wave[i]!;
+      real += sample * x;
+      imaginary += sample * y;
+      const next = x * c - y * s;
+      y = x * s + y * c;
+      x = next;
+    }
+    return 4 * (real ** 2 + imaginary ** 2) > .01 * (count * this.rms) ** 2;
   }
 
   private shift(period: number, maxLag: number) {
