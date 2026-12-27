@@ -5,7 +5,7 @@ import { AudioImports } from './audio-input';
 import { renderSong, renderVocalGuide, songs } from './demo';
 import { guideNotes, songCues } from './songs/timing';
 import type { GuideOctave, SongCue } from './songs/timing';
-import { lyricAt, parseLrc } from './lyrics';
+import { createLyricImport, lyricAt } from './lyrics';
 import type { Lyric } from './lyrics';
 import { noteName, PitchReader } from './pitch';
 import { analyse, referenceAt } from './analytics';
@@ -149,7 +149,6 @@ let lastLyric = -2;
 let loading = false;
 let scrubbing = false;
 let loadEpoch = 0;
-let lyricEpoch = 0;
 let url = '';
 let micAction = 0;
 let transportAction = 0;
@@ -161,6 +160,11 @@ const engine = new KaraokeAudio(refresh, saveTake, (text, capture) => {
 });
 const imports = new AudioImports(bytes => engine.context.decodeAudioData(bytes),
   () => engine.context.sampleRate, () => engine.retainedBytes);
+const lyricImports = createLyricImport((lines, name) => {
+  setLyrics(lines, name);
+  element<HTMLDetailsElement>('files').open = false;
+  message('Synced lyrics ready.');
+}, message);
 
 function cancelImport() {
   imports.cancel();
@@ -433,7 +437,7 @@ async function loadSong(index: number) {
   const song = songs[index]!;
   try {
     if (builtIn !== index) {
-      ++lyricEpoch;
+      lyricImports.cancel();
       if (cachedSong?.index !== index) {
         cachedSong = { index, octave: guideOctave, track: renderSong(engine.context, song, guideOctave) };
       } else if (cachedSong.octave !== guideOctave) {
@@ -586,7 +590,7 @@ input('audio-file').addEventListener('change', async () => {
     cachedSong = undefined;
     document.body.dataset.song = 'local';
     engine.setBacking(buffer);
-    if (replacingTrack) ++lyricEpoch;
+    if (replacingTrack) lyricImports.cancel();
     setLyrics(replacingTrack ? [] : lyrics, replacingTrack ? '' : element('lyrics-label').textContent || '');
     message('Backing track ready. Add an LRC file or press Play.');
   } catch (problem) {
@@ -597,21 +601,10 @@ input('audio-file').addEventListener('change', async () => {
   }
 });
 
-input('lyrics-file').addEventListener('change', async () => {
+input('lyrics-file').addEventListener('change', () => {
   const picker = input('lyrics-file'), file = picker.files?.[0];
   picker.value = '';
-  if (!file) return;
-  const request = ++lyricEpoch;
-  try {
-    const lines = parseLrc(await file.text());
-    if (request !== lyricEpoch) return;
-    if (!lines.some(line => line.text)) throw new Error('Empty lyrics');
-    setLyrics(lines, file.name);
-    element<HTMLDetailsElement>('files').open = false;
-    message('Synced lyrics ready.');
-  } catch {
-    if (request === lyricEpoch) message('No timed lyrics found. Use an LRC file with lines such as [00:12.50] Your lyric.');
-  }
+  if (file) void lyricImports.load(file);
 });
 
 button('mic').addEventListener('click', async () => {
@@ -652,7 +645,7 @@ button('record').addEventListener('click', async () => {
 window.addEventListener('pagehide', event => {
   const interruptedLoad = loading;
   cancelImport();
-  ++lyricEpoch;
+  lyricImports.cancel();
   ++micAction;
   if (event.persisted) {
     engine.disableMic();

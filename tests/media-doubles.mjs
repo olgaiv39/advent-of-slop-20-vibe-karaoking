@@ -6,7 +6,12 @@ export function deferred() {
 
 export class Track extends EventTarget {
   stops = 0;
-  stop() { this.stops++; }
+  readyState = 'live';
+  stop() { this.stops++; this.readyState = 'ended'; }
+  end() {
+    this.readyState = 'ended';
+    this.dispatchEvent(new Event('ended'));
+  }
 }
 
 export function stream() {

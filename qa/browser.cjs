@@ -343,6 +343,7 @@ async function soundFixture(decoded) {
 
     await resourceJourney();
     await stereoMeterJourney();
+    await require('./maintenance.cjs')(browser, url, tmp + '/concert-backing.wav');
 
     for (const [w,h] of [[1280,800],[768,1024],[390,844],[375,667],[844,390]]) {
       await open(w,h,w<900,w===390);
