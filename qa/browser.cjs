@@ -24,7 +24,8 @@ function tone(hz, seconds) {
 }
 
 function stereoTone(side) {
-  const mono = tone(337, 3);
+  // At the meter's 3 ms tap spacing, 250 Hz gives evenly spaced phases at 48 kHz.
+  const mono = tone(250, 3);
   const bytes = Buffer.alloc(44 + (mono.length - 44) * 2);
   mono.copy(bytes, 0, 0, 44);
   bytes.writeUInt32LE(bytes.length - 8, 4);
