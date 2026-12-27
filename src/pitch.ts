@@ -24,6 +24,8 @@ export class PitchReader {
   }
 
   estimate(input: Float32Array, sampleRate: number): Pitch | null {
+    this.rms = 0;
+    if (!Number.isFinite(sampleRate) || sampleRate <= 0) return null;
     // Average adjacent samples before decimation. Work at roughly 12 kHz.
     const stride = Math.max(1, Math.floor(sampleRate / 12000));
     const rate = sampleRate / stride;
@@ -33,6 +35,7 @@ export class PitchReader {
       let sum = 0;
       for (let j = 0; j < stride; j++) sum += input[i * stride + j]!;
       const value = sum / stride;
+      if (!Number.isFinite(value)) return null;
       this.wave[i] = value;
       power += value * value;
     }
@@ -40,8 +43,9 @@ export class PitchReader {
     if (this.rms < .008) return null;
 
     // YIN cumulative mean normalized difference and first reliable minimum.
-    const minLag = Math.max(2, Math.floor(rate / 1050));
-    const maxLag = Math.min(this.difference.length - 2, Math.ceil(rate / 64), Math.floor(length / 2));
+    // Look for periods above the display band too, before accepting a longer multiple.
+    const minLag = Math.max(2, Math.floor(rate / 2500));
+    const maxLag = Math.min(this.difference.length - 2, Math.ceil(rate / 64) + 2, Math.floor(length / 2));
     if (minLag >= maxLag) return null;
     const window = length - maxLag;
     let running = 0;
@@ -59,13 +63,80 @@ export class PitchReader {
     while (period < maxLag && this.difference[period]! >= .17) period++;
     if (period === maxLag) return null;
     while (period < maxLag && this.difference[period + 1]! < this.difference[period]!) period++;
+    // Compare fitted minima. At short periods the integer lag alone can make a pure
+    // high tone look less periodic than an integer-friendly octave-down candidate.
+    const firstPeriod = period;
+    let shift = this.shift(period, maxLag);
+    const short = this.trough(period, shift, maxLag);
+    if (short > .025 && 2 * period < maxLag) {
+      let longer = 2 * period;
+      for (let lag = longer - 2; lag <= Math.min(2 * period + 2, maxLag - 1); lag++) {
+        if (this.difference[lag]! < this.difference[longer]!) longer = lag;
+      }
+      const longerShift = this.shift(longer, maxLag);
+      const full = this.trough(longer, longerShift, maxLag);
+      if (full < .35 * short && short - full > .025
+        && this.difference[longer]! <= this.difference[longer - 1]!
+        && this.difference[longer]! <= this.difference[longer + 1]!) {
+        period = longer;
+        shift = longerShift;
+      }
+    }
+    // A dominant third harmonic can make the one-third period win first.
+    if (period === firstPeriod && short > .009) {
+      const centre = Math.round(3 * (period + shift));
+      if (centre < maxLag) {
+        let longer = centre;
+        for (let lag = centre - 2; lag <= Math.min(centre + 2, maxLag - 1); lag++) {
+          if (this.difference[lag]! < this.difference[longer]!) longer = lag;
+        }
+        const longerShift = this.shift(longer, maxLag);
+        const full = this.trough(longer, longerShift, maxLag);
+        if (full < .28 * short && short - full > .009
+          && this.difference[longer]! <= this.difference[longer - 1]!
+          && this.difference[longer]! <= this.difference[longer + 1]!
+          && this.hasFundamental(longer + longerShift, length)) {
+          period = longer;
+          shift = longerShift;
+        }
+      }
+    }
+    const estimate = rate / (period + shift);
+    // The discrete parabolic fit has a small positive bias near the upper edge.
+    if (estimate < 64 * .999 || estimate > 1050 * 1.004) return null;
+    const hz = Math.min(1050, Math.max(64, estimate));
+    const midi = 69 + 12 * Math.log2(hz / 440);
+    return { hz, confidence: 1 - this.difference[period]!, midi, name: noteName(midi) };
+  }
+
+
+  private hasFundamental(period: number, length: number) {
+    // Check coherent energy at the proposed fundamental over whole cycles.
+    const count = Math.floor(Math.floor(length / period) * period);
+    if (count < 2 * period) return false;
+    const step = 2 * Math.PI / period;
+    const c = Math.cos(step), s = Math.sin(step);
+    let x = 1, y = 0, real = 0, imaginary = 0;
+    for (let i = 0; i < count; i++) {
+      const sample = this.wave[i]!;
+      real += sample * x;
+      imaginary += sample * y;
+      const next = x * c - y * s;
+      y = x * s + y * c;
+      x = next;
+    }
+    return 4 * (real ** 2 + imaginary ** 2) > .01 * (count * this.rms) ** 2;
+  }
+
+  private shift(period: number, maxLag: number) {
     const center = this.difference[period]!;
     const left = this.difference[period - 1]!, right = this.difference[Math.min(period + 1, maxLag)]!;
     const curve = left - 2 * center + right;
-    const refined = period + (curve > 0 ? Math.max(-.5, Math.min(.5, (left - right) / (2 * curve))) : 0);
-    const hz = rate / refined;
-    if (hz < 64 || hz > 1050) return null;
-    const midi = 69 + 12 * Math.log2(hz / 440);
-    return { hz, confidence: 1 - center, midi, name: noteName(midi) };
+    return curve > 0 ? Math.max(-.5, Math.min(.5, (left - right) / (2 * curve))) : 0;
+  }
+
+  private trough(period: number, shift: number, maxLag: number) {
+    const gradient = this.difference[Math.min(period + 1, maxLag)]! - this.difference[period - 1]!;
+    return Math.max(0, this.difference[period]! + gradient * shift / 4);
   }
 }

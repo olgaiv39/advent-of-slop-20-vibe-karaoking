@@ -19,3 +19,9 @@ To run the smoke test locally, install `playwright@1.58.2` with npm in a tempora
 Open a pull request targeting main. Initial topic-branch pushes run the build and model checks. Full browser checks run on pull requests, manual CI, deployment builds and reruns of topic-branch CI. CI evidence is attached to the workflow run. Use the manual CI audit input when reviewing pnpm advisories.
 
 The owner merges after review. Publish runs the shared validation, uploads the tested artifact and deploys from main. The dependent verification job checks the expected release SHA and critical asset hashes after a bounded propagation period. If live verification fails after deployment succeeded, inspect the Pages URL and release marker in the verification log before retrying Publish. Checkout and validation use read-only permissions. The production URL is [Unplugged After Midnight](https://olgaiv39.github.io/advent-of-slop-20-vibe-karaoking/).
+
+## Audio resource regressions
+
+The model suite includes deterministic pitch fixtures, synthetic file headers, and Web Audio and media doubles. The browser journey keeps the existing fake microphone source and adds import admission, latest-only decode, cancelled take startup and automatic completion checks. The browser time-limit assertion invokes the ten-minute callback under a disposable test page to keep the journey short.
+
+Audio import tests treat duration measurements from encoded MP3 frames and WAV PCM geometry as pre-decode estimates. Narrow, bounded allocations keep the test suite reproducible. Heap use and recorder timeslice behavior remain browser-dependent.

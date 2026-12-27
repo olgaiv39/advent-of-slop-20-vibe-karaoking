@@ -1,5 +1,7 @@
 import './style.css';
 import { KaraokeAudio } from './audio';
+import type { CompletedTake } from './audio';
+import { AudioImports } from './audio-input';
 import { renderSong, renderVocalGuide, songs } from './demo';
 import { guideNotes, songCues } from './songs/timing';
 import type { GuideOctave, SongCue } from './songs/timing';
@@ -7,7 +9,7 @@ import { lyricAt, parseLrc } from './lyrics';
 import type { Lyric } from './lyrics';
 import { noteName, PitchReader } from './pitch';
 import { analyse, referenceAt } from './analytics';
-import type { PitchFrame, ReferenceNote } from './analytics';
+import type { PitchFrame } from './analytics';
 
 const root = document.querySelector<HTMLElement>('#app')!;
 const songStyles = ['Acoustic grunge', 'Acoustic metal ballad', 'Alternative rock'];
@@ -136,8 +138,6 @@ const songChoices = [...document.querySelectorAll<HTMLButtonElement>('.song-choi
 const stage = document.querySelector<HTMLElement>('.stage-backdrop')!;
 const meter = document.querySelector<HTMLElement>('.meter-track i')!;
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-let backingSignal: Float32Array | undefined;
-let backingRate = 0;
 let meterLevel = 0;
 const trace = document.getElementById('trace')!;
 const pitch = new PitchReader();
@@ -146,38 +146,53 @@ let lastPitch = 0;
 let lyrics: Lyric[] = [];
 let builtIn: number | null = null;
 let lastLyric = -2;
-let micPending = false;
 let loading = false;
 let scrubbing = false;
 let loadEpoch = 0;
 let lyricEpoch = 0;
 let url = '';
-let capture: {
-  start: number;
-  score?: ReferenceNote[];
-  frames: PitchFrame[];
-  segment: number;
-  trackEpoch: number;
-  last?: { time: number; position: number };
-} | undefined;
+let micAction = 0;
+let transportAction = 0;
+let raf = 0;
 
 const message = (text: string) => { status.textContent = text; };
-const engine = new KaraokeAudio(refresh, saveTake, message);
+const engine = new KaraokeAudio(refresh, saveTake, (text, capture) => {
+  if (!loading && (!capture || capture.source === loadEpoch)) message(text);
+});
+const imports = new AudioImports(bytes => engine.context.decodeAudioData(bytes),
+  () => engine.context.sampleRate, () => engine.retainedBytes);
 
-function saveTake(blob: Blob) {
-  if (url) URL.revokeObjectURL(url);
-  url = URL.createObjectURL(blob);
-  const extension = blob.type.includes('mp4') ? 'm4a' : blob.type.includes('ogg') ? 'ogg' : 'webm';
+function cancelImport() {
+  imports.cancel();
+  loading = false;
+  return ++loadEpoch;
+}
+
+function saveTake({ blob, capture, duration, limit }: CompletedTake) {
+  const previous = url;
+  try { url = URL.createObjectURL(blob); } catch {
+    if (capture.source === loadEpoch && !loading) message('Could not prepare this take for download. You can try another take.');
+    return;
+  }
+  const container = blob.type.split(';', 1)[0];
+  const extensions: Record<string, string> = {
+    'audio/webm': 'webm', 'video/webm': 'webm', 'audio/mp4': 'm4a', 'video/mp4': 'mp4',
+    'audio/ogg': 'ogg', 'application/ogg': 'ogg', 'audio/wav': 'wav', 'audio/mpeg': 'mp3',
+    'audio/aac': 'aac', 'audio/flac': 'flac',
+  };
   takePlayer.pause();
   takePlayer.src = url;
   download.href = url;
-  download.download = `midnight-take.${extension}`;
-  showReview(capture?.frames ?? [], !!capture?.score, capture ? engine.context.currentTime - capture.start : 0);
-  const sameTrack = capture?.trackEpoch === loadEpoch;
-  capture = undefined;
+  download.download = `midnight-take.${extensions[container ?? ''] ?? 'bin'}`;
+  if (previous) URL.revokeObjectURL(previous);
+  showReview(capture.frames, !!capture.score, duration);
+  const limitNote = limit === 'size' ? 'Recording reached its size limit.' : limit ? 'Recording reached its 10-minute limit.' : '';
+  if (limitNote) element('score-note').textContent += ' ' + limitNote;
   button('last-take').hidden = false;
-  if (sameTrack && !setlist.open && !element('performance').hidden) openReview();
-  message('Take ready to review or download.');
+  if (capture.source === loadEpoch && !loading) {
+    if (!setlist.open && !element('performance').hidden) openReview();
+    message(limitNote ? limitNote + ' Take ready to review or download.' : 'Take ready to review or download.');
+  }
 }
 
 function showReview(frames: PitchFrame[], hasReference: boolean, duration: number) {
@@ -335,28 +350,26 @@ function showPosition(time: number) {
 function refresh() {
   const hasTrack = !!engine.duration;
   if (engine.playing) takePlayer.pause();
-  if (capture && !engine.playing) capture.last = undefined;
-  button('play').disabled = loading || !hasTrack;
+  if (!engine.playing) engine.resetTakeSegment();
+  button('play').disabled = !hasTrack;
   button('play').textContent = engine.playing ? 'Pause' : 'Play';
-  button('restart').disabled = loading || !hasTrack;
-  seek.disabled = loading || !hasTrack;
+  button('restart').disabled = !hasTrack;
+  seek.disabled = !hasTrack;
   seek.max = String(engine.duration);
   element('duration').textContent = timeLabel(engine.duration);
   button('record').classList.toggle('is-recording', engine.recording);
   songChoices.forEach((choice, index) => {
-    choice.disabled = loading;
     choice.setAttribute('aria-pressed', String(index === builtIn));
   });
   input('lyrics-file').disabled = loading;
   input('guide').disabled = loading || builtIn === null;
   octaveSelect.disabled = loading || builtIn === null;
-  button('mic').disabled = micPending;
-  button('mic').textContent = engine.microphone ? 'Disable mic' : 'Enable mic';
-  element('mic-state').textContent = engine.microphone ? 'Mic active' : micPending ? 'Waiting for permission' : 'Mic off';
+  button('mic').textContent = engine.micPending ? 'Cancel mic request' : engine.microphone ? 'Disable mic' : 'Enable mic';
+  element('mic-state').textContent = engine.microphone ? 'Mic active' : engine.micPending ? 'Waiting for permission' : 'Mic off';
   element('mic-state').classList.toggle('on', engine.microphone);
-  button('record').disabled = engine.saving || loading || !(hasTrack && engine.microphone);
+  button('record').disabled = engine.saving || !(engine.recording || engine.startingTake || !loading && hasTrack && engine.microphone);
   button('record').setAttribute('aria-pressed', String(engine.recording));
-  element('record-label').textContent = engine.recording ? 'End take' : engine.saving ? 'Saving take…' : 'Record take';
+  element('record-label').textContent = engine.recording ? 'End take' : engine.startingTake ? 'Cancel take' : engine.saving ? 'Saving take…' : 'Record take';
   if (!engine.microphone) {
     history.length = 0;
     element('note').textContent = '—';
@@ -371,10 +384,11 @@ function drawPitch(now: number) {
   if (!analyser || now - lastPitch < 75) return;
   lastPitch = now;
   const reading = pitch.read(analyser);
-  if (capture && engine.recording && engine.playing) {
-    const centreDelay = analyser.fftSize / (2 * analyser.context.sampleRate);
-    const time = Math.max(0, analyser.context.currentTime - capture.start - centreDelay);
-    const position = Math.max(0, engine.position - centreDelay);
+  const centreDelay = analyser.fftSize / (2 * analyser.context.sampleRate);
+  const sample = engine.sampleTake(analyser.context.currentTime - centreDelay,
+    Math.max(0, engine.position - centreDelay));
+  if (sample) {
+    const { capture, time, position } = sample;
     const last = capture.last;
     if (!last || Math.abs((position - last.position) - (time - last.time)) > .18) capture.segment++;
     capture.last = { time, position };
@@ -406,27 +420,40 @@ let guideOctave: GuideOctave = 0;
 let cachedSong: { index: number; octave: GuideOctave; track: ReturnType<typeof renderSong> } | undefined;
 
 async function loadSong(index: number) {
-  const song = songs[index]!;
-  if (builtIn !== index) {
-    ++loadEpoch;
-    ++lyricEpoch;
-    if (cachedSong?.index !== index) {
-      cachedSong = { index, octave: guideOctave, track: renderSong(engine.context, song, guideOctave) };
-    } else if (cachedSong.octave !== guideOctave) {
-      const { backing } = cachedSong.track;
-      cachedSong.track.guide = renderVocalGuide(engine.context, song, backing.duration, guideOctave);
-      cachedSong.octave = guideOctave;
-    }
-    const { backing, guide } = cachedSong.track;
-    builtIn = index;
-    element('track-title').textContent = song.title;
-    setStageTrack(backing, index);
-    engine.setBacking(backing, guide);
-    const cues = songCues(song);
-    setLyrics(cues, `${song.bpm} BPM · Original lyrics`, cues);
+  const request = cancelImport();
+  const nativeDecode = imports.pendingDecode;
+  if (nativeDecode) {
+    loading = true;
+    refresh();
+    message('Opening the setlist track…');
+    await nativeDecode;
   }
-  await engine.play();
-  message(`${song.title} · ${song.bpm} BPM. Four beats before the instrumental intro.`);
+  if (request !== loadEpoch) return;
+  loading = false;
+  const song = songs[index]!;
+  try {
+    if (builtIn !== index) {
+      ++lyricEpoch;
+      if (cachedSong?.index !== index) {
+        cachedSong = { index, octave: guideOctave, track: renderSong(engine.context, song, guideOctave) };
+      } else if (cachedSong.octave !== guideOctave) {
+        const { backing } = cachedSong.track;
+        cachedSong.track.guide = renderVocalGuide(engine.context, song, backing.duration, guideOctave);
+        cachedSong.octave = guideOctave;
+      }
+      const { backing, guide } = cachedSong.track;
+      builtIn = index;
+      element('track-title').textContent = song.title;
+      document.body.dataset.song = String(index);
+      engine.setBacking(backing, guide);
+      const cues = songCues(song);
+      setLyrics(cues, `${song.bpm} BPM · Original lyrics`, cues);
+    }
+    await engine.play();
+    if (request === loadEpoch && engine.playing) message(`${song.title} · ${song.bpm} BPM. Four beats before the instrumental intro.`);
+  } catch {
+    if (request === loadEpoch) message('The song could not start.');
+  } finally { if (request === loadEpoch) refresh(); }
 }
 
 function enterPerformance() {
@@ -434,12 +461,6 @@ function enterPerformance() {
   element('performance').hidden = false;
   document.body.dataset.scene = 'performance';
   element('track-title').focus({ preventScroll: true });
-}
-
-function setStageTrack(buffer: AudioBuffer, song: number | null) {
-  backingSignal = buffer.getChannelData(0);
-  backingRate = buffer.sampleRate;
-  document.body.dataset.song = String(song ?? 'local');
 }
 
 function openReview() {
@@ -461,7 +482,7 @@ button('last-take').addEventListener('click', openReview);
 button('try-again').addEventListener('click', () => {
   review.close();
   engine.pause();
-  void engine.seek(0).catch(() => message('Could not restart playback.'));
+  restart();
   button('play').focus();
 });
 function chooseTrack() {
@@ -478,7 +499,7 @@ for (const choice of songChoices) {
     setlist.close();
     element<HTMLDetailsElement>('files').open = false;
     enterPerformance();
-    void loadSong(Number(choice.dataset.song)).catch(() => message('The song could not start.'));
+    void loadSong(Number(choice.dataset.song));
   });
 }
 
@@ -516,24 +537,33 @@ octaveSelect.addEventListener('change', () => {
   cachedSong.octave = octave;
   cachedSong.track.guide = guide;
   engine.replaceGuide(guide);
-  if (capture) {
-    capture.score = guideNotes(song, octave);
-    capture.last = undefined;
-  }
+  engine.resetTakeSegment(guideNotes(song, octave));
 });
 
+async function runTransport(action: () => void | Promise<void>, error: string) {
+  const request = ++transportAction, source = loadEpoch;
+  try { await action(); } catch {
+    if (request === transportAction && source === loadEpoch && !loading) message(error);
+  }
+}
+function restart() {
+  if (loading) {
+    cancelImport();
+    message('Opening cancelled. The current backing track is still available.');
+  }
+  void runTransport(() => engine.seek(0), 'Could not restart playback.');
+}
 button('play').addEventListener('click', () => {
-  if (engine.playing) engine.pause();
-  else void engine.play().catch(() => message('Playback could not start.'));
+  void runTransport(() => engine.playing ? engine.pause() : engine.play(), 'Playback could not start.');
 });
-button('restart').addEventListener('click', () => void engine.seek(0).catch(() => message('Could not restart playback.')));
+button('restart').addEventListener('click', restart);
 seek.addEventListener('input', () => {
   scrubbing = true;
   showPosition(seek.valueAsNumber);
 });
 seek.addEventListener('change', () => {
   scrubbing = false;
-  void engine.seek(seek.valueAsNumber).catch(() => message('Could not seek to that position.'));
+  void runTransport(() => engine.seek(seek.valueAsNumber), 'Could not seek to that position.');
 });
 seek.addEventListener('blur', () => { scrubbing = false; });
 input('volume').addEventListener('input', () => engine.setVolume(input('volume').valueAsNumber));
@@ -544,22 +574,24 @@ input('audio-file').addEventListener('change', async () => {
   if (!file) return;
   const request = ++loadEpoch;
   loading = true;
-  engine.finishTake();
-  engine.pause();
+  if (engine.startingTake) engine.finishTake();
+  refresh();
   message(`Opening ${file.name}…`);
   try {
-    const buffer = await engine.decode(file);
-    if (request !== loadEpoch) return;
+    const buffer = await imports.load(file);
+    if (!buffer || request !== loadEpoch) return;
     const replacingTrack = engine.duration > 0;
     builtIn = null;
     element('track-title').textContent = file.name.replace(/\.(mp3|wav)$/i, '');
-    setStageTrack(buffer, null);
+    cachedSong = undefined;
+    document.body.dataset.song = 'local';
     engine.setBacking(buffer);
     if (replacingTrack) ++lyricEpoch;
     setLyrics(replacingTrack ? [] : lyrics, replacingTrack ? '' : element('lyrics-label').textContent || '');
     message('Backing track ready. Add an LRC file or press Play.');
-  } catch {
-    if (request === loadEpoch) message('Could not open this audio file. Try a valid MP3 or WAV.');
+  } catch (problem) {
+    if (request === loadEpoch) message(problem instanceof Error && !(problem instanceof DOMException)
+      ? problem.message : 'Could not open this audio file. Try exporting it as MP3 or PCM WAV.');
   } finally {
     if (request === loadEpoch) { loading = false; refresh(); }
   }
@@ -583,52 +615,62 @@ input('lyrics-file').addEventListener('change', async () => {
 });
 
 button('mic').addEventListener('click', async () => {
-  if (engine.microphone) { engine.disableMic(); message('Microphone off.'); return; }
-  micPending = true;
-  refresh();
+  const request = ++micAction, source = loadEpoch;
+  if (engine.microphone || engine.micPending) {
+    engine.disableMic();
+    message('Microphone off.');
+    return;
+  }
   try {
     await engine.enableMic();
-    if (engine.microphone) message('Microphone active. Record a take when ready.');
+    if (request === micAction && source === loadEpoch && !loading && engine.microphone) {
+      message('Microphone active. Record a take when ready.');
+    }
   } catch (error) {
+    if (request !== micAction || source !== loadEpoch || loading) return;
     message(error instanceof DOMException && error.name === 'NotAllowedError'
       ? 'Microphone permission was denied. You can still play the track and follow the lyrics.'
       : 'No microphone is available. You can still use playback and lyrics.');
-  } finally {
-    micPending = false;
-    refresh();
   }
 });
 
 button('record').addEventListener('click', async () => {
-  if (engine.recording) { engine.finishTake(); return; }
+  if (engine.recording || engine.startingTake) { engine.finishTake(); return; }
+  const source = loadEpoch;
   try {
     takePlayer.pause();
-    capture = {
-      start: engine.context.currentTime,
-      score: builtIn === null ? undefined : guideNotes(songs[builtIn]!, guideOctave),
-      frames: [], segment: 0, trackEpoch: loadEpoch,
-    };
-    await engine.startTake();
-    if (engine.recording) message('Recording the microphone and backing track.');
+    const started = await engine.startTake({
+      source, score: builtIn === null ? undefined : guideNotes(songs[builtIn]!, guideOctave),
+      frames: [], segment: 0,
+    });
+    if (started && source === loadEpoch && !loading) message('Recording the microphone and backing track.');
   } catch (error) {
-    message(error instanceof Error ? error.message : 'Recording could not start in this browser.');
+    if (source === loadEpoch && !loading) message(error instanceof Error ? error.message : 'Recording could not start in this browser.');
   }
 });
 
-window.addEventListener('pagehide', () => {
-  engine.disableMic();
-  engine.pause();
+window.addEventListener('pagehide', event => {
+  const interruptedLoad = loading;
+  cancelImport();
+  ++lyricEpoch;
+  ++micAction;
+  if (event.persisted) {
+    engine.disableMic();
+    engine.pause();
+    if (interruptedLoad) message(engine.duration
+      ? 'Opening cancelled. The current backing track is still available.'
+      : 'Opening cancelled. Choose a backing track to continue.');
+  } else {
+    cancelAnimationFrame(raf);
+    engine.dispose();
+    if (url) URL.revokeObjectURL(url);
+    url = '';
+    cachedSong = undefined;
+  }
 });
 
 function updateStageLevel() {
-  let rms = 0;
-  if (engine.microphone) rms = pitch.rms;
-  else if (engine.playing && backingSignal) {
-    const start = Math.floor(engine.position * backingRate);
-    const step = Math.max(1, Math.floor(backingRate * .003));
-    for (let i = 0; i < 16; i++) rms += (backingSignal[start + i * step] ?? 0) ** 2;
-    rms = Math.sqrt(rms / 16);
-  }
+  const rms = engine.microphone ? pitch.rms : engine.stageRms();
   const normalized = Math.min(1, rms * 5);
   meterLevel += (normalized - meterLevel) * (normalized > meterLevel ? .24 : .13);
   meter.style.transform = "scaleX(" + meterLevel.toFixed(3) + ")";
@@ -653,8 +695,8 @@ function frame(now: number) {
     updateStageLevel();
   }
   if (!document.hidden) drawPitch(now);
-  requestAnimationFrame(frame);
+  raf = requestAnimationFrame(frame);
 }
 
 refresh();
-requestAnimationFrame(frame);
+raf = requestAnimationFrame(frame);

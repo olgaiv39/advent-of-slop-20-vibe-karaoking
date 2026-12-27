@@ -23,6 +23,22 @@ function tone(hz, seconds) {
   return bytes;
 }
 
+function stereoTone(side) {
+  // At the meter's 3 ms tap spacing, 250 Hz gives evenly spaced phases at 48 kHz.
+  const mono = tone(250, 3);
+  const bytes = Buffer.alloc(44 + (mono.length - 44) * 2);
+  mono.copy(bytes, 0, 0, 44);
+  bytes.writeUInt32LE(bytes.length - 8, 4);
+  bytes.writeUInt16LE(2, 22);
+  bytes.writeUInt32LE(192000, 28);
+  bytes.writeUInt16LE(4, 32);
+  bytes.writeUInt32LE(bytes.length - 44, 40);
+  for (let n = 0; n < (mono.length - 44) / 2; n++) {
+    bytes.writeInt16LE(mono.readInt16LE(44 + n * 2), 44 + n * 4 + side * 2);
+  }
+  return bytes;
+}
+
 async function soundFixture(decoded) {
   let peak = 0;
   for (let i = 0; i < decoded.length / 4; i++) peak = Math.max(peak, Math.abs(decoded.readFloatLE(i * 4)));
@@ -99,6 +115,133 @@ async function soundFixture(decoded) {
       input.dispatchEvent(new Event('input',{bubbles:true}));
       input.dispatchEvent(new Event('change',{bubbles:true}));
     },seconds);
+  }
+
+  // Drive real File change events while keeping fixture data and the browser decoder bounded.
+  async function importFixture(name, options = {}) {
+    await page.locator('#audio-file').evaluate((input, { name, bytes, oversized }) => {
+      const file = new File([new Uint8Array(bytes)], name, { type: 'audio/wav' });
+      if (oversized) {
+        Object.defineProperty(file, 'size', { value: 64 * 2 ** 20 + 1 });
+        file.slice = () => { throw Error('Oversized fixture reached its header read'); };
+      }
+      const transfer = new DataTransfer();
+      transfer.items.add(file);
+      input.files = transfer.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    }, { name, bytes: Array.from(options.bytes ?? tone(330, .04)), oversized: options.oversized });
+  }
+
+  async function stereoMeterJourney() {
+    const readEnergy = () => {
+      const meter = document.querySelector('.meter-track i');
+      return Number(meter.style.transform.match(/scaleX\(([0-9.]+)\)/)?.[1] ?? 0);
+    };
+    const levels = [];
+    for (const [side, name] of [[0, 'left-only'], [1, 'right-only']]) {
+      // Start from a fresh page so residual left-channel smoothing cannot validate the right channel.
+      await open(1440,900);
+      const picker = page.waitForEvent('filechooser');
+      await page.locator('#bring-track').click();
+      await (await picker).setFiles({ name: name + '.wav', mimeType: 'audio/wav', buffer: stereoTone(side) });
+      await exact('#track-title', name);
+      await exact('#mic-state','Mic off');
+      await page.locator('#play').click();
+      await exact('#play','Pause');
+      await page.waitForFunction(() => Number(document.querySelector('#seek').value) >= .9);
+      const level = await page.evaluate(readEnergy);
+      assert.ok(level > .25 && level < .65, name + ' level ' + level);
+      levels.push(level);
+      await page.locator('#play').click();
+      await exact('#play','Play');
+      await page.waitForFunction(() => Number(document.querySelector('.meter-track i').style.transform.match(/scaleX\(([0-9.]+)\)/)?.[1]) < .02);
+      await page.close();
+    }
+    assert.ok(Math.abs(levels[0] - levels[1]) < .08, 'Stereo meter levels ' + levels.join(', '));
+  }
+
+  async function resourceJourney() {
+    await open(1440,900);
+    const picker = page.waitForEvent('filechooser');
+    await page.locator('#bring-track').click();
+    await (await picker).setFiles(tmp+'/concert-backing.wav');
+    await exact('#track-title', 'concert-backing');
+    await page.locator('#play').click();
+    await exact('#play','Pause');
+    await importFixture('oversized.wav', { oversized: true });
+    await page.getByText('This file exceeds 64 MiB.', { exact: false }).waitFor();
+    await exact('#track-title','concert-backing');
+    assert.equal(await page.locator('#play').isEnabled(), true);
+    await exact('#play','Pause');
+    await importFixture('invalid.wav', { bytes: Buffer.alloc(20) });
+    await page.getByText('Choose a complete MP3 or a PCM WAV file.', { exact: true }).waitFor();
+    await exact('#track-title','concert-backing');
+    await exact('#play','Pause');
+    await page.evaluate(() => {
+      const prototype = AudioContext.prototype;
+      const decode = prototype.decodeAudioData;
+      let first = true;
+      window.qaDecodeCalls = 0;
+      prototype.decodeAudioData = async function (bytes) {
+        window.qaDecodeCalls++;
+        if (first) {
+          first = false;
+          await new Promise(resolve => { window.qaReleaseDecode = resolve; });
+        }
+        return decode.call(this, bytes);
+      };
+    });
+    await importFixture('older.wav');
+    await page.waitForFunction(() => window.qaDecodeCalls === 1);
+    await importFixture('middle.wav');
+    await page.locator('#audio-file').setInputFiles({ name: 'latest.wav', mimeType: 'audio/wav', buffer: tone(330, 7) });
+    assert.equal(await page.evaluate(() => window.qaDecodeCalls), 1);
+    await page.evaluate(() => window.qaReleaseDecode());
+    await exact('#track-title','latest');
+    assert.equal(await page.evaluate(() => window.qaDecodeCalls), 2);
+    await page.locator('#play').click();
+    await exact('#play','Pause');
+    await page.locator('#play').click();
+    await page.evaluate(() => {
+      const prototype = AudioContext.prototype;
+      const source = prototype.createMediaStreamSource;
+      prototype.createMediaStreamSource = function (stream) {
+        window.qaContext = this;
+        return source.call(this, stream);
+      };
+    });
+    await page.locator('#mic').click();
+    await exact('#mic-state','Mic active');
+    await page.evaluate(async () => {
+      const context = window.qaContext, resume = context.resume.bind(context);
+      await context.suspend();
+      context.resume = () => new Promise(resolve => {
+        window.qaReleaseResume = () => { delete context.resume; resolve(resume()); };
+      });
+    });
+    await page.locator('#record').click();
+    await exact('#record-label','Cancel take');
+    await page.locator('#record').click();
+    await exact('#record-label','Record take');
+    await page.evaluate(() => window.qaReleaseResume());
+    await page.evaluate(() => {
+      const schedule = window.setTimeout;
+      window.setTimeout = (...args) => {
+        if (args[1] === 600000) window.qaHitTakeLimit = args[0];
+        return schedule.apply(window, args);
+      };
+    });
+    await page.locator('#record').click();
+    await exact('#record-label','End take');
+    await page.waitForTimeout(1400);
+    await page.evaluate(() => window.qaHitTakeLimit());
+    await page.getByRole('heading', { name: 'Your Session' }).waitFor();
+    await exact('#status','Recording reached its 10-minute limit. Take ready to review or download.');
+    const download = page.waitForEvent('download');
+    await page.getByRole('link', { name: 'Download recording' }).click();
+    const file = await download;
+    assert.ok((await fs.stat(await file.path())).size > 0);
+    await page.close();
   }
 
   try {
@@ -198,6 +341,9 @@ async function soundFixture(decoded) {
     await exact('#mic-state','Mic off');
     await page.close();
 
+    await resourceJourney();
+    await stereoMeterJourney();
+
     for (const [w,h] of [[1280,800],[768,1024],[390,844],[375,667],[844,390]]) {
       await open(w,h,w<900,w===390);
       if (w===390) {
@@ -205,6 +351,9 @@ async function soundFixture(decoded) {
         await page.locator('#bring-track').tap();
         await (await picker).setFiles(tmp+'/concert-backing.wav');
         await exact('#status','Backing track ready. Add an LRC file or press Play.');
+        await importFixture('oversized-mobile.wav', { oversized: true });
+        await page.getByText('This file exceeds 64 MiB.', { exact: false }).waitFor();
+        await exact('#track-title','concert-backing');
       }
       await choose(1);
       assert.equal(await page.locator('#files').evaluate(details=>details.open),false);
