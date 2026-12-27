@@ -108,6 +108,19 @@ test('cancelled decode never publishes and a failed replacement can recover', as
   await assert.rejects(imports.load(wav()), error => /Could not decode/.test(error.message) && error.cause.message === 'native decode rejected');
   assert.deepEqual(await imports.load(wav()), buffer());
 });
+test('an oversized replacement is rejected without waiting for a stalled native decode', async () => {
+  const gate = deferred(), entered = deferred();
+  const imports = new AudioImports(async () => {
+    entered.resolve();
+    await gate.promise;
+    return buffer();
+  }, () => 48000, () => 0);
+  const a = imports.load(wav());
+  await entered.promise;
+  await assert.rejects(imports.load({ size: MAX_FILE_BYTES + 1 }), /64 MiB/);
+  gate.resolve();
+  assert.equal(await a, undefined);
+});
 test('replacement budget rejects before native decode and leaves current ownership untouched', async () => {
   const imports = new AudioImports(() => assert.fail('replacement decoded'), () => 48000, () => 224 * 2 ** 20);
   await assert.rejects(imports.load(wav()), /current backing/);

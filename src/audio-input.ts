@@ -107,9 +107,13 @@ function readMp3(bytes: DataView): Shape {
   return { rate, channels, frames };
 }
 
+function validateSize(size: number) {
+  if (!Number.isSafeInteger(size) || size < 12) throw Error(fileError);
+  if (size > MAX_FILE_BYTES) throw Error('This file exceeds 64 MiB. Choose a smaller MP3 or WAV.');
+}
+
 export async function inspectAudio(file: Blob, outputRate: number | (() => number), current = () => true) {
-  if (!Number.isSafeInteger(file.size) || file.size < 12) throw Error(fileError);
-  if (file.size > MAX_FILE_BYTES) throw Error('This file exceeds 64 MiB. Choose a smaller MP3 or WAV.');
+  validateSize(file.size);
   const header = new DataView(await file.slice(0, 12).arrayBuffer());
   if (!current()) return undefined;
   if (header.byteLength !== 12) throw Error(fileError);
@@ -150,8 +154,9 @@ export class AudioImports {
     private readonly retainedBytes: () => number,
   ) {}
 
-  load(file: File) {
+  async load(file: File) {
     this.cancel();
+    validateSize(file.size);
     return new Promise<AudioBuffer | undefined>((resolve, reject) => {
       this.waiting = { file, epoch: this.epoch, resolve, reject };
       this.work ??= this.drain();
