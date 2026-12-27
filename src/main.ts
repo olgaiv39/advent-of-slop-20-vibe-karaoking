@@ -170,7 +170,10 @@ function cancelImport() {
 
 function saveTake({ blob, capture, duration, limit }: CompletedTake) {
   const previous = url;
-  url = URL.createObjectURL(blob);
+  try { url = URL.createObjectURL(blob); } catch {
+    if (capture.source === loadEpoch && !loading) message('Could not prepare this take for download. You can try another take.');
+    return;
+  }
   const container = blob.type.split(';', 1)[0];
   const extensions: Record<string, string> = {
     'audio/webm': 'webm', 'video/webm': 'webm', 'audio/mp4': 'm4a', 'video/mp4': 'mp4',
@@ -420,11 +423,13 @@ async function loadSong(index: number) {
   const request = cancelImport();
   const nativeDecode = imports.pendingDecode;
   if (nativeDecode) {
+    loading = true;
     refresh();
     message('Opening the setlist track…');
     await nativeDecode;
   }
   if (request !== loadEpoch) return;
+  loading = false;
   const song = songs[index]!;
   try {
     if (builtIn !== index) {
@@ -645,12 +650,16 @@ button('record').addEventListener('click', async () => {
 });
 
 window.addEventListener('pagehide', event => {
+  const interruptedLoad = loading;
   cancelImport();
   ++lyricEpoch;
   ++micAction;
   if (event.persisted) {
     engine.disableMic();
     engine.pause();
+    if (interruptedLoad) message(engine.duration
+      ? 'Opening cancelled. The current backing track is still available.'
+      : 'Opening cancelled. Choose a backing track to continue.');
   } else {
     cancelAnimationFrame(raf);
     engine.dispose();

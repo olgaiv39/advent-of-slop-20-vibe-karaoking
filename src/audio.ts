@@ -138,7 +138,9 @@ export class KaraokeAudio {
     this.changed();
   }
 
-  async play() {
+  play() { return this.playBacking(); }
+
+  private async playBacking(take?: Take) {
     if (this.source || !this.buffer || this.disposed) return;
     const context = this.context;
     const request = ++this.playbackEpoch;
@@ -148,7 +150,7 @@ export class KaraokeAudio {
         return;
       }
     }
-    if (this.source || request !== this.playbackEpoch) return;
+    if (this.source || request !== this.playbackEpoch || (take && this.take !== take)) return;
     if (this.offset >= this.duration - .015) this.offset = 0;
     const source = context.createBufferSource();
     try {
@@ -341,7 +343,7 @@ export class KaraokeAudio {
         if (take.phase === 'starting') this.failTake(take, 'The recording did not start. Try again.');
         else this.finishTake('time');
       }, TAKE_MILLISECONDS);
-      await this.play();
+      await this.playBacking(take);
       if (this.take !== take) return false;
       take.phase = 'recording';
       this.changed();
@@ -410,7 +412,16 @@ export class KaraokeAudio {
     if (this.take !== take) return;
     const started = take.phase !== 'starting';
     const duration = take.phase === 'saving' ? take.duration : this.elapsed(take);
-    const blob = started ? new Blob(take.chunks, { type: take.recorder!.mimeType || take.chunks[0]?.type }) : undefined;
+    let blob: Blob | undefined;
+    if (started && take.bytes) {
+      try {
+        const type = take.chunks.find(part => part.type)?.type || take.recorder!.mimeType;
+        blob = new Blob(take.chunks, { type });
+      } catch {
+        this.failTake(take, 'The recording could not be finalized. You can try another take.');
+        return;
+      }
+    }
     this.releaseTake(take);
     if (blob?.size) this.saved({ blob, capture: take.capture, duration, limit: take.limit });
     else this.failed(started ? 'The take was empty. Try a longer recording.' : 'The recording did not start.', take.capture);

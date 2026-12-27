@@ -170,3 +170,47 @@ test('repeated capture, cancellation and source switching leave no owned native 
   assert(env.sources.every(source => source.connections.length === 0));
   assert.equal(env.graphs[0].closed, true);
 });
+
+
+test('a recorder error during deferred playback cannot start backing afterward', async () => {
+  const { audio, env, saved, failed } = setup();
+  await ready(audio);
+  const gate = deferred();
+  const start = MediaRecorder.prototype.start;
+  MediaRecorder.prototype.start = function (interval) {
+    start.call(this, interval);
+    audio.context.state = 'suspended';
+  };
+  env.resume = () => gate.promise;
+  try {
+    const attempt = audio.startTake();
+    env.recorders[0].fail();
+    gate.resolve();
+    assert.equal(await attempt, false);
+    assert.equal(audio.playing, false);
+    assert.equal(env.sources.length, 0);
+    assert.equal(env.captures[0].stream.track.stops, 1);
+    assert.equal(saved.length, 0);
+    assert.equal(failed.length, 1);
+  } finally { audio.dispose(); }
+});
+
+test('recording assembly failure releases the destination and allows another take', async () => {
+  const { audio, env, saved, failed } = setup();
+  await ready(audio);
+  const finalChunk = chunk();
+  const NativeBlob = globalThis.Blob;
+  try {
+    await audio.startTake();
+    audio.finishTake();
+    globalThis.Blob = class { constructor() { throw Error('Blob allocation failed'); } };
+    env.recorders[0].end(finalChunk);
+    assert.equal(audio.saving, false);
+    assert.equal(env.captures[0].stream.track.stops, 1);
+    assert.equal(saved.length, 0);
+    assert.match(failed[0][0], /could not be finalized/);
+  } finally {
+    globalThis.Blob = NativeBlob;
+    audio.dispose();
+  }
+});
