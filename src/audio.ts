@@ -65,12 +65,19 @@ export class KaraokeAudio {
   analyser?: AnalyserNode;
   private take?: Take;
   private readonly stageWindow = new Float32Array(4321);
+  private readonly changed: () => void;
+  private readonly saved: (take: CompletedTake) => void;
+  private readonly failed: (message: string, capture?: Capture) => void;
 
   constructor(
-    private readonly changed: () => void,
-    private readonly saved: (take: CompletedTake) => void,
-    private readonly failed: (message: string, capture?: Capture) => void,
-  ) {}
+    changed: () => void,
+    saved: (take: CompletedTake) => void,
+    failed: (message: string, capture?: Capture) => void,
+  ) {
+    this.changed = changed;
+    this.saved = saved;
+    this.failed = failed;
+  }
 
   get context(): AudioContext {
     if (this.disposed) throw Error('This audio session has ended.');

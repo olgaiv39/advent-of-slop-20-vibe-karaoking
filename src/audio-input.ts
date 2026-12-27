@@ -155,12 +155,19 @@ export class AudioImports {
   private epoch = 0;
   private work?: Promise<void>;
   private waiting?: Request;
+  private readonly decode: (bytes: ArrayBuffer) => Promise<AudioBuffer>;
+  private readonly rate: () => number;
+  private readonly retainedBytes: () => number;
 
   constructor(
-    private readonly decode: (bytes: ArrayBuffer) => Promise<AudioBuffer>,
-    private readonly rate: () => number,
-    private readonly retainedBytes: () => number,
-  ) {}
+    decode: (bytes: ArrayBuffer) => Promise<AudioBuffer>,
+    rate: () => number,
+    retainedBytes: () => number,
+  ) {
+    this.decode = decode;
+    this.rate = rate;
+    this.retainedBytes = retainedBytes;
+  }
 
   async load(file: File) {
     this.cancel();
