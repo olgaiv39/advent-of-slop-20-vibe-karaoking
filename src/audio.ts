@@ -117,14 +117,19 @@ export class KaraokeAudio {
   stageRms() {
     const buffer = this.buffer;
     if (!buffer || !this.playing) return 0;
+    const channels = buffer.numberOfChannels;
+    if (channels !== 1 && channels !== 2) return 0;
     const start = Math.floor(this.position * buffer.sampleRate);
     const step = Math.max(1, Math.floor(buffer.sampleRate * .003));
     const limit = Math.min(buffer.length - start, 15 * step + 1, this.stageWindow.length);
-    if (limit <= 0) return 0;
-    buffer.copyFromChannel(this.stageWindow, 0, start);
+    if (!Number.isFinite(limit) || start < 0 || limit <= 0 || !Number.isFinite(step)) return 0;
     let sum = 0;
-    for (let i = 0; i < limit; i += step) sum += this.stageWindow[i]! ** 2;
-    return Number.isFinite(sum) ? Math.sqrt(sum / 16) : 0;
+    for (let channel = 0; channel < channels; channel++) {
+      buffer.copyFromChannel(this.stageWindow, channel, start);
+      for (let i = 0; i < limit; i += step) sum += this.stageWindow[i]! ** 2;
+    }
+    // Average channel powers and keep the original zero padding at the end of a track.
+    return Number.isFinite(sum) ? Math.sqrt(sum / (16 * channels)) : 0;
   }
 
   setBacking(buffer: AudioBuffer, guide?: AudioBuffer) {

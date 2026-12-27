@@ -23,6 +23,21 @@ function tone(hz, seconds) {
   return bytes;
 }
 
+function stereoTone(side) {
+  const mono = tone(337, 3);
+  const bytes = Buffer.alloc(44 + (mono.length - 44) * 2);
+  mono.copy(bytes, 0, 0, 44);
+  bytes.writeUInt32LE(bytes.length - 8, 4);
+  bytes.writeUInt16LE(2, 22);
+  bytes.writeUInt32LE(192000, 28);
+  bytes.writeUInt16LE(4, 32);
+  bytes.writeUInt32LE(bytes.length - 44, 40);
+  for (let n = 0; n < (mono.length - 44) / 2; n++) {
+    bytes.writeInt16LE(mono.readInt16LE(44 + n * 2), 44 + n * 4 + side * 2);
+  }
+  return bytes;
+}
+
 async function soundFixture(decoded) {
   let peak = 0;
   for (let i = 0; i < decoded.length / 4; i++) peak = Math.max(peak, Math.abs(decoded.readFloatLE(i * 4)));
@@ -114,6 +129,34 @@ async function soundFixture(decoded) {
       input.files = transfer.files;
       input.dispatchEvent(new Event('change', { bubbles: true }));
     }, { name, bytes: Array.from(options.bytes ?? tone(330, .04)), oversized: options.oversized });
+  }
+
+  async function stereoMeterJourney() {
+    const readEnergy = () => {
+      const meter = document.querySelector('.meter-track i');
+      return Number(meter.style.transform.match(/scaleX\(([0-9.]+)\)/)?.[1] ?? 0);
+    };
+    const levels = [];
+    for (const [side, name] of [[0, 'left-only'], [1, 'right-only']]) {
+      // Start from a fresh page so residual left-channel smoothing cannot validate the right channel.
+      await open(1440,900);
+      const picker = page.waitForEvent('filechooser');
+      await page.locator('#bring-track').click();
+      await (await picker).setFiles({ name: name + '.wav', mimeType: 'audio/wav', buffer: stereoTone(side) });
+      await exact('#track-title', name);
+      await exact('#mic-state','Mic off');
+      await page.locator('#play').click();
+      await exact('#play','Pause');
+      await page.waitForFunction(() => Number(document.querySelector('#seek').value) >= .9);
+      const level = await page.evaluate(readEnergy);
+      assert.ok(level > .25 && level < .65, name + ' level ' + level);
+      levels.push(level);
+      await page.locator('#play').click();
+      await exact('#play','Play');
+      await page.waitForFunction(() => Number(document.querySelector('.meter-track i').style.transform.match(/scaleX\(([0-9.]+)\)/)?.[1]) < .02);
+      await page.close();
+    }
+    assert.ok(Math.abs(levels[0] - levels[1]) < .08, 'Stereo meter levels ' + levels.join(', '));
   }
 
   async function resourceJourney() {
@@ -298,6 +341,7 @@ async function soundFixture(decoded) {
     await page.close();
 
     await resourceJourney();
+    await stereoMeterJourney();
 
     for (const [w,h] of [[1280,800],[768,1024],[390,844],[375,667],[844,390]]) {
       await open(w,h,w<900,w===390);
