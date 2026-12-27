@@ -25,3 +25,9 @@ The owner merges after review. Publish runs the shared validation, uploads the t
 The model suite includes deterministic pitch fixtures, synthetic file headers, and Web Audio and media doubles. The browser journey keeps the existing fake microphone source and adds import admission, latest-only decode, cancelled take startup and automatic completion checks. The browser time-limit assertion invokes the ten-minute callback under a disposable test page to keep the journey short.
 
 Audio import tests treat duration measurements from encoded MP3 frames and WAV PCM geometry as pre-decode estimates. Narrow, bounded allocations keep the test suite reproducible. Heap use and recorder timeslice behavior remain browser-dependent.
+
+## Media maintenance checks
+
+LRC import accepts at most 1 MiB of encoded input and 1,048,576 UTF-16 code units, with up to 10,000 lines of 4,096 units each. A file can use up to 64 timestamps per line and 12,000 timed entries before deduplication. Repeated lyric text has a separate 2,097,152-unit expansion budget, including room for duplicate-time separators. These limits leave room for ordinary timed lyrics and bound work when a local text file contains repeated tags. Only the newest waiting lyric file is kept while a read finishes. Failed replacements keep the current lyrics and backing.
+
+The model suite covers pending, ended and replaced microphone tracks, LRC boundaries and clipboard failures. The Chromium journey adds controlled microphone and clipboard events, checks the visible status, and verifies that rejected LRC replacements preserve the current backing and lyric.
