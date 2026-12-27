@@ -83,11 +83,23 @@ test('one decode holds the slot and only the newest queued input reads', async (
   }, () => 48000, () => 0);
   const a = imports.load(wav());
   await entered.promise;
-  const b = imports.load({ size: 12, slice: () => assert.fail('superseded B was read') });
-  const c = imports.load(wav());
-  assert.equal(await b, undefined);
-  assert.equal(calls, 1);
-  gate.resolve();
+  let supersededReads = 0;
+  const bytes = await wav().arrayBuffer();
+  const b = imports.load({ size: 12, slice: () => {
+    supersededReads++;
+    return new Blob([]);
+  } });
+  const c = imports.load({
+    size: bytes.byteLength, arrayBuffer: async () => bytes,
+    slice: (start, end) => ({ arrayBuffer: async () => bytes.slice(start, end) }),
+  });
+  try {
+    assert.equal(await b, undefined);
+    // Let observable reads/decodes proceed while A is still deliberately held.
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(supersededReads, 0);
+    assert.equal(calls, 1);
+  } finally { gate.resolve(); }
   assert.equal(await a, undefined);
   assert.deepEqual(await c, buffer());
   assert.equal(calls, 2);

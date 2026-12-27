@@ -122,13 +122,17 @@ async function soundFixture(decoded) {
     await page.locator('#bring-track').click();
     await (await picker).setFiles(tmp+'/concert-backing.wav');
     await exact('#track-title', 'concert-backing');
+    await page.locator('#play').click();
+    await exact('#play','Pause');
     await importFixture('oversized.wav', { oversized: true });
     await page.getByText('This file exceeds 64 MiB.', { exact: false }).waitFor();
     await exact('#track-title','concert-backing');
     assert.equal(await page.locator('#play').isEnabled(), true);
+    await exact('#play','Pause');
     await importFixture('invalid.wav', { bytes: Buffer.alloc(20) });
     await page.getByText('Choose a complete MP3 or a PCM WAV file.', { exact: true }).waitFor();
     await exact('#track-title','concert-backing');
+    await exact('#play','Pause');
     await page.evaluate(() => {
       const prototype = AudioContext.prototype;
       const decode = prototype.decodeAudioData;
