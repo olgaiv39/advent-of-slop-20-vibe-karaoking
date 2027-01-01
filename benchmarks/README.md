@@ -1,0 +1,9 @@
+# Synthetic pitch benchmark
+
+With the pinned Node version, run `node benchmarks/pitch.mjs 32020271 32 > pitch-results.json` from the repository root. The optional second argument is the sample count for each stationary family and sample rate. The default uses 32. Append `--plan` after both numbers to emit the pre-estimation ground-truth plan only. The permanent model tests contain a lightweight frozen correctness smoke.
+
+The benchmark labels analytic stationary frequencies, clear negative controls and ambiguous signals before execution. Pure partial controls use the actual observed sinusoid. Missing-fundamental constructions, vibrato and step-straddling windows have no unique pitch label in this benchmark. White and coloured noise populations are normalized to a controlled per-window SNR. The reference is signal construction and frequency ratios, separate from the estimator. Transition latency uses the timestamp at the end of the first stable, post-step window within 50 cents, shown only for transitions that reached a correct reading.
+
+JSON schema 1 includes the plan hash, seed, environment, case ID, expected Hz or null, estimated Hz or null, confidence, cents, confusion label and per-window compute cost. Summary controls report eligible rejections separately from accuracy among detections. Tail summaries use nearest-rank percentiles. P99 is withheld below 100 records. Rendering the synthetic signal and summarizing results are outside the measured estimator interval.
+
+Synthetic signal performance does not establish real-world singing accuracy. Effective observation length, decimation, noise model and authored acceptance band constrain results. Short windows and low SNR can legitimately produce no stable estimate. Related fixture families are not independent participants. Use timing as a host-specific observation.
