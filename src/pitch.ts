@@ -17,6 +17,8 @@ export class PitchReader {
   private readonly time = new Float32Array(4096);
   private readonly wave = new Float32Array(4096);
   private readonly difference = new Float32Array(512);
+  private computedLag = 0;
+  private runningDifference = 0;
 
   read(analyser: AnalyserNode): Pitch | null {
     analyser.getFloatTimeDomainData(this.time);
@@ -48,27 +50,29 @@ export class PitchReader {
     const maxLag = Math.min(this.difference.length - 2, Math.ceil(rate / 64) + 2, Math.floor(length / 2));
     if (minLag >= maxLag) return null;
     const window = length - maxLag;
-    let running = 0;
+    // Each normalized difference uses the original fixed window and running
+    // denominator. Compute lags only when a search or fit needs them.
     this.difference[0] = 1;
-    for (let lag = 1; lag <= maxLag; lag++) {
-      let sum = 0;
-      for (let i = 0; i < window; i++) {
-        const delta = this.wave[i]! - this.wave[i + lag]!;
-        sum += delta * delta;
-      }
-      running += sum;
-      this.difference[lag] = running ? sum * lag / running : 1;
-    }
+    this.computedLag = 0;
+    this.runningDifference = 0;
     let period = minLag;
-    while (period < maxLag && this.difference[period]! >= .17) period++;
+    this.computeTo(period, window);
+    while (period < maxLag && this.difference[period]! >= .17) {
+      this.computeTo(++period, window);
+    }
     if (period === maxLag) return null;
-    while (period < maxLag && this.difference[period + 1]! < this.difference[period]!) period++;
+    while (period < maxLag) {
+      this.computeTo(period + 1, window);
+      if (!(this.difference[period + 1]! < this.difference[period]!)) break;
+      period++;
+    }
     // Compare fitted minima. At short periods the integer lag alone can make a pure
     // high tone look less periodic than an integer-friendly octave-down candidate.
     const firstPeriod = period;
     let shift = this.shift(period, maxLag);
     const short = this.trough(period, shift, maxLag);
     if (short > .025 && 2 * period < maxLag) {
+      this.computeTo(Math.min(2 * period + 2, maxLag - 1) + 1, window);
       let longer = 2 * period;
       for (let lag = longer - 2; lag <= Math.min(2 * period + 2, maxLag - 1); lag++) {
         if (this.difference[lag]! < this.difference[longer]!) longer = lag;
@@ -86,6 +90,7 @@ export class PitchReader {
     if (period === firstPeriod && short > .009) {
       const centre = Math.round(3 * (period + shift));
       if (centre < maxLag) {
+        this.computeTo(Math.min(centre + 2, maxLag - 1) + 1, window);
         let longer = centre;
         for (let lag = centre - 2; lag <= Math.min(centre + 2, maxLag - 1); lag++) {
           if (this.difference[lag]! < this.difference[longer]!) longer = lag;
@@ -109,6 +114,24 @@ export class PitchReader {
     return { hz, confidence: 1 - this.difference[period]!, midi, name: noteName(midi) };
   }
 
+
+  private computeTo(last: number, window: number) {
+    const wave = this.wave, difference = this.difference;
+    let running = this.runningDifference;
+    for (let lag = this.computedLag + 1; lag <= last; lag++) {
+      let sum = 0;
+      for (let i = 0; i < window; i++) {
+        const delta = wave[i]! - wave[i + lag]!;
+        sum += delta * delta;
+      }
+      running += sum;
+      difference[lag] = running ? sum * lag / running : 1;
+    }
+    if (last > this.computedLag) {
+      this.computedLag = last;
+      this.runningDifference = running;
+    }
+  }
 
   private hasFundamental(period: number, length: number) {
     // Check coherent energy at the proposed fundamental over whole cycles.
